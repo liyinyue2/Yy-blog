@@ -34,7 +34,12 @@
 ## 2. 运行与验证
 
 ```bash
-# 后端（主预览端口，真人看效果用）
+# 推荐：用统一脚本启停（按端口精确归属，不会误杀别人的实例）
+./scripts/dev.sh status      # 看端口归属与健康状态
+./scripts/dev.sh restart     # 停 + 起，改完代码或跑完迁移后用它
+./scripts/dev.sh stop        # 只停属于本端口的 uvicorn
+
+# 手动启动（等同 dev.sh start，但不写 PID、不做归属校验）
 .venv/Scripts/python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 3002
 
 # 前端（改完必须重建，3002 直接托管 frontend/dist）
@@ -43,6 +48,9 @@ cd frontend && npm run build
 # 管理入口
 http://127.0.0.1:3002/space   admin / admin（仅本地开发）
 ```
+
+> `scripts/dev.sh` 的安全规则：只在「该 PID 的命令行确实是 uvicorn 且 `--port` 匹配」时才停止，
+> 端口被其他进程占用时直接报错退出（退出码 2），绝不按进程名批量杀。
 
 **端口分配（并行时严格遵守，避免互相抢占）**
 

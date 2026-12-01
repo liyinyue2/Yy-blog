@@ -34,3 +34,6 @@ Thumbs.db
 # 本地工作区与测试产物
 .workbuddy/
 tests/_shots/
+
+# 开发实例 PID 与日志
+.run/
