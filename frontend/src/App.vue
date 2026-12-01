@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref, watchEffect } from 'vue'
 import { useRoute } from 'vue-router'
 import GlassNav from './components/GlassNav.vue'
+import AssistantDock from './assistant/AssistantDock.vue'
 import { useSettings, loadSettings } from './composables/useSettings'
 
 const route = useRoute()
@@ -31,6 +32,9 @@ watchEffect(() => { document.title = `${siteName.value} — 记录思考，分�
       <component :is="Component" />
     </transition>
   </router-view>
+
+  <!-- 全局悬浮 AI 能量核心：挂在 router-view 之外，路由切换不会重建 Three.js 场景 -->
+  <AssistantDock />
 </template>
 
 <style>

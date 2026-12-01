@@ -14,6 +14,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { api, asList, errOf } from '../api/client'
 import { confirmAsk } from '../composables/useConfirm'
+import { assistant } from '../assistant/status'
 import KnowledgeLinks from './KnowledgeLinks.vue'
 import WeeklyReportPanel from './WeeklyReportPanel.vue'
 
@@ -323,6 +324,7 @@ const send = async () => {
   if (!current.value) await create()
   if (!current.value) return
   sending.value = true
+  assistant.listening()
   note.value = ''
   userScrolledUp = false
   input.value = ''
@@ -338,6 +340,7 @@ const send = async () => {
   await scroll(true)
   try {
     controller = new AbortController()
+    assistant.thinking()
     const res = await fetch('/api/space/ai/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (sessionStorage.getItem('admin-access') || '') },
@@ -372,6 +375,7 @@ const send = async () => {
               reply.tools.push({ id: evt.id, name: evt.name, args: evt.args || {}, ok: null, ms: 0, preview: '', open: false })
             }
             reply.phase = 'tool_running'
+            assistant.thinking()
             await scroll()
           } else if (evt.type === 'tool_result') {
             const item = reply.tools.find(t => t.id === evt.id)
@@ -390,12 +394,14 @@ const send = async () => {
               }))
               ensureTicker()
             }
+            assistant.thinking()
             await scroll()
           } else if (evt.type === 'error') {
             reply.error = evt.message || '模型服务不可用'
             reply.errorKind = evt.kind || 'upstream'
             reply.errorCfg = evt.kind === 'config'
             reply.phase = 'failed'
+            assistant.error()
             abortPendingTools(reply)
             await scroll()
           } else if (evt.type === 'notice') {
@@ -404,6 +410,7 @@ const send = async () => {
           } else if (evt.delta) {
             reply.content += evt.delta
             reply.phase = 'streaming'
+            assistant.pulse()
             await scroll()
           }
         } catch { /* 忽略非 JSON 心跳 */ }
@@ -414,14 +421,21 @@ const send = async () => {
     } else if (!sawDone) {
       reply.phase = 'interrupted'
       reply.notice = (reply.notice ? reply.notice + '\n' : '') + '连接提前结束，本次回复可能不完整。'
+      assistant.interrupted()
       abortPendingTools(reply)
     } else {
       reply.phase = 'completed'
+      assistant.success()
       reply.ms = Date.now() - reply.startedAt
     }
   } catch (e) {
-    if (e?.name === 'AbortError') { reply.phase = 'interrupted'; reply.notice = '已停止生成。' }
-    else { reply.phase = 'failed'; reply.error = reply.error || `连接中断：${e?.message || '网络异常'}` }
+    if (e?.name === 'AbortError') {
+      reply.phase = 'interrupted'; reply.notice = '已停止生成。'; assistant.interrupted()
+    } else {
+      reply.phase = 'failed'
+      reply.error = reply.error || `连接中断：${e?.message || '网络异常'}`
+      assistant.error()
+    }
     abortPendingTools(reply)
   } finally {
     controller = null

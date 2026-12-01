@@ -16,6 +16,14 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 BASE = (sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:3003").rstrip("/")
+
+# 本套测试会 PUT 配置并调用 /config/reset，**会清空目标实例的 AI 配置**。
+# 3002 是主预览实例、连真实数据库，对着它跑一次就会把用户的模型配置清掉
+# （2026-12-01 已实际发生过一次）。这里直接拒绝，避免再次误伤。
+if ":3002" in BASE:
+    print("拒绝执行：3002 是主预览实例，本测试会清空它的 AI 配置。")
+    print("请用隔离实例：DATABASE_DIR=C:/tmp/xxx uvicorn ... --port 3003")
+    sys.exit(2)
 SECRET = "sk-live-SHOULD-NOT-LEAK-9988"
 passed = 0
 failed = 0
