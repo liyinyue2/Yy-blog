@@ -104,6 +104,8 @@ cmd_start() {
   [ -x "$PY" ] || die "找不到 $PY，检查 .venv 是否完整"
 
   cd "$ROOT" || die "无法进入 $ROOT"
+  # 注意：Git Bash 的 nohup 对 Windows 原生进程不可靠，父会话结束时子进程可能被回收。
+  # 因此本脚本适用于「会话内启停 + 端口归属校验」，长期常驻请用 scripts/dev.bat。
   nohup "$PY" -m uvicorn app.main:app --host 127.0.0.1 --port "$PORT" \
     >"$LOG_FILE" 2>&1 &
   local newpid=$!

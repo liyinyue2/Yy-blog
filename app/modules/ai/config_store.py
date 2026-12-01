@@ -205,6 +205,15 @@ def validate_url(url: str) -> str:
 def save(payload: dict, user_name: str, ip: str = "-") -> dict:
     """保存配置。
 
+    启用状态语义（重要）：
+      activate 缺省 / None → **不改变**当前启用状态（只保存字段）
+      activate=True        → 保存并启用
+      activate=False       → 显式停用（仅用于"停用"按钮，不再被"保存"顺带触发）
+
+    历史缺陷：早前 activate 默认 True、前端"保存"按钮却传 False，
+    导致每次改完配置都被停用，页面回落显示 .env 的旧值，看起来像"配置丢了"。
+    现在把"保存"和"启用/停用"彻底分开。
+
     api_key 语义：
       缺省 / None / "" → 保留已有密钥（避免空输入误清）
       非空字符串       → 加密后覆盖
@@ -233,11 +242,20 @@ def save(payload: dict, user_name: str, ip: str = "-") -> dict:
         K_BASE: base_url,
         K_MODEL: model,
         K_TIMEOUT: timeout,
-        K_ENABLED: "1" if payload.get("activate", True) else "0",
     }
 
-    api_key = payload.get("api_key")
+    # 只在显式传入时才动启用状态；缺省/None 保持原值不动。
+    # 例外：库里还从未写过启用标记（首次配置）时默认启用，
+    # 否则用户填完地址模型点"保存"，AI 仍然不可用，体验上像没保存。
+    activate = payload.get("activate")
+    if activate is None and K_ENABLED not in _load():
+        activate = True
     changed_fields = ["service_type", "base_url", "model", "timeout"]
+    if activate is not None:
+        rows[K_ENABLED] = "1" if activate else "0"
+        changed_fields.append("enabled=1" if activate else "enabled=0")
+
+    api_key = payload.get("api_key")
     if payload.get("clear_key"):
         rows[K_KEY_ENC] = ""
         changed_fields.append("api_key(cleared)")
@@ -246,7 +264,8 @@ def save(payload: dict, user_name: str, ip: str = "-") -> dict:
         changed_fields.append("api_key(updated)")
 
     _put(rows)
-    audit_log("ai-config-save", f"fields={','.join(changed_fields)} activated={rows[K_ENABLED]}",
+    audit_log("ai-config-save",
+              f"fields={','.join(changed_fields)} enabled={rows.get(K_ENABLED, 'keep')}",
               ip, user=user_name)
     return public_view()
 

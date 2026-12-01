@@ -30,7 +30,9 @@ class ConfigBody(BaseModel):
     api_key: str | None = Field(default=None, max_length=500,
                                 description="留空表示保留已有密钥")
     clear_key: bool = False
-    activate: bool = True
+    activate: bool | None = Field(
+        default=None,
+        description="None 表示不改变当前启用状态；True 保存并启用；False 显式停用")
 
 
 class TestBody(BaseModel):

@@ -202,8 +202,8 @@ onBeforeUnmount(() => { clearInterval(timer); clearTimeout(searchTimer) })
       </div>
     </nav>
 
-    <!-- 第 2 列：当前分区子项（AI 中心改用顶部标签） -->
-    <aside v-if="!isAi" class="space-rail">
+    <!-- 第 2 列：当前分区子项（所有分区统一，含 AI 中心） -->
+    <aside class="space-rail">
       <p class="rail-title">{{ current.label }}</p>
       <div class="rail-list" v-slide-ball="{ radius: 'var(--r-s)' }">
         <button v-for="it in current.items" :key="it.to" type="button" class="rail-item"
@@ -215,11 +215,6 @@ onBeforeUnmount(() => { clearInterval(timer); clearTimeout(searchTimer) })
     </aside>
 
     <div class="space-main">
-      <nav v-if="isAi" class="ai-tabs" aria-label="AI 中心导航">
-        <router-link v-for="t in AI_TABS" :key="t.to" :to="t.to" class="ai-tab"
-                     :class="{ on: isOn(t.to) }">{{ t.label }}</router-link>
-      </nav>
-
       <header class="space-top">
         <div class="top-clock"><b>{{ clock }}</b><span>{{ today }}</span></div>
         <div class="top-search">

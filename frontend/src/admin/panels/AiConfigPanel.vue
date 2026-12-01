@@ -96,13 +96,19 @@ const payload = () => {
   return body
 }
 
-const save = async activate => {
-  busy.value = activate ? 'save-on' : 'save'
+const save = async mode => {
+  // mode: 'save' 只保存字段 | 'enable' 保存并启用 | 'disable' 显式停用
+  // 只有 'enable' / 'disable' 才动启用状态，'save' 绝不改变它——
+  // 早前"保存"会顺带把配置停用，页面回落显示 .env 旧值，看起来像配置丢了。
+  busy.value = mode === 'enable' ? 'save-on' : mode === 'disable' ? 'save-off' : 'save'
   note.value = ''
   noteTone.value = ''
+  const body = { ...payload() }
+  if (mode === 'enable') body.activate = true
+  if (mode === 'disable') body.activate = false
   const r = await api('/api/space/ai/config', {
     method: 'PUT',
-    body: JSON.stringify({ ...payload(), activate }),
+    body: JSON.stringify(body),
   })
   busy.value = ''
   if (!r.ok) {
@@ -120,7 +126,11 @@ const save = async activate => {
     timeout: r.data.timeout || 60,
   }
   initial.value = snap()
-  note.value = activate ? '已保存并启用，AI 对话立即使用新配置。' : '已保存（未启用，AI 对话仍用原配置）。'
+  note.value = mode === 'enable'
+    ? '已保存并启用，AI 对话立即使用新配置。'
+    : mode === 'disable'
+      ? '已停用，AI 对话回退到环境变量默认配置。'
+      : (r.data.enabled ? '已保存，保持启用状态。' : '已保存（当前未启用）。')
   noteTone.value = 'ok'
 }
 
@@ -298,11 +308,14 @@ onMounted(load)
         </div>
 
         <div class="set-foot">
-          <button type="button" class="g-btn--sm" :disabled="!!busy" @click="save(false)">
+          <button type="button" class="g-btn--sm" :disabled="!!busy" @click="save('save')">
             {{ busy === 'save' ? '保存中…' : '保存配置' }}
           </button>
-          <button type="button" class="g-btn--sm g-btn--primary" :disabled="!!busy" @click="save(true)">
+          <button type="button" class="g-btn--sm g-btn--primary" :disabled="!!busy" @click="save('enable')">
             {{ busy === 'save-on' ? '保存中…' : '保存并启用' }}
+          </button>
+          <button v-if="cfg.enabled" type="button" class="g-btn--sm" :disabled="!!busy" @click="save('disable')">
+            {{ busy === 'save-off' ? '停用中…' : '停用' }}
           </button>
           <button type="button" class="g-btn--sm" :disabled="!!busy" @click="testAll">测试当前配置</button>
           <button type="button" class="g-btn--sm" :disabled="!!busy" @click="resetEnv">恢复环境变量默认</button>
