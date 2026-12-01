@@ -396,6 +396,118 @@ def _ensure_plan_schema(conn) -> None:
                  "ON todos(phase_id)")
 
 
+def _ensure_agent_v2_schema(conn) -> None:
+    """v4.6 Agent 二期：调整提案 / 风险预警 / 周报 / 知识关联（启动自愈，幂等）。
+
+    归属说明：
+    - plan_adjustments、plan_alerts 与 plan_phases 同库（workspace），
+      因为都要按 project_id + 阶段/任务聚合，避免跨库 JOIN；
+    - weekly_reports 放 blog 库：周报要统计 pomodoro_sessions（blog）与 todos（workspace），
+      以 blog 为主库可减少 ATTACH 方向；两库都已在同一连接上 ATTACH，跨库查询可用；
+    - note_links 放 workspace 库，与 notes 同库，target 可指向任意域的 id（逻辑外键）。
+    """
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS workspace.plan_adjustments (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            project_id INTEGER NOT NULL,
+            kind TEXT NOT NULL DEFAULT 'reschedule',
+            title TEXT NOT NULL DEFAULT '',
+            reason TEXT NOT NULL DEFAULT '',
+            payload_json TEXT NOT NULL DEFAULT '{}',
+            diff_json TEXT NOT NULL DEFAULT '{}',
+            status TEXT NOT NULL DEFAULT 'proposed',
+            action_id INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+            applied_at TEXT NOT NULL DEFAULT ''
+        )"""
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS workspace.idx_adj_project "
+                 "ON plan_adjustments(project_id, status)")
+
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS workspace.plan_alerts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            project_id INTEGER NOT NULL,
+            level TEXT NOT NULL DEFAULT 'warn',
+            kind TEXT NOT NULL DEFAULT '',
+            title TEXT NOT NULL DEFAULT '',
+            message TEXT NOT NULL DEFAULT '',
+            evidence_json TEXT NOT NULL DEFAULT '{}',
+            dedup_key TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'open',
+            created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+            read_at TEXT NOT NULL DEFAULT ''
+        )"""
+    )
+    # 部分唯一索引：dedup_key 为空的行不参与去重（允许人工写入的无键提醒）
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS workspace.idx_alert_dedup "
+                 "ON plan_alerts(dedup_key) WHERE dedup_key <> ''")
+    conn.execute("CREATE INDEX IF NOT EXISTS workspace.idx_alert_project "
+                 "ON plan_alerts(project_id, status)")
+
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS weekly_reports (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            week_start TEXT NOT NULL,
+            week_end TEXT NOT NULL,
+            payload_json TEXT NOT NULL DEFAULT '{}',
+            summary TEXT NOT NULL DEFAULT '',
+            generated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+        )"""
+    )
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_weekly_range "
+                 "ON weekly_reports(week_start, week_end)")
+
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS workspace.note_links (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            note_id INTEGER NOT NULL,
+            target_type TEXT NOT NULL,
+            target_id INTEGER NOT NULL,
+            weight REAL NOT NULL DEFAULT 1.0,
+            origin TEXT NOT NULL DEFAULT 'auto',
+            created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+        )"""
+    )
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS workspace.idx_note_link "
+                 "ON note_links(note_id, target_type, target_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS workspace.idx_note_link_target "
+                 "ON note_links(target_type, target_id)")
+
+
+def _ensure_ai_tool_result_full(conn) -> None:
+    """P2.5 硬化：工具调用完整结果留痕（启动自愈，幂等）。
+
+    result_json 继续只存 MAX_PREVIEW 字符的预览，保持列表接口轻量；
+    result_full 存原始完整结果，只由单条查询接口按需返回。
+    历史行没有完整结果可恢复，用当时的预览回填，避免字段语义出现 NULL。
+    """
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(ai_tool_calls)")}
+    if "result_full" not in cols:
+        conn.execute("ALTER TABLE ai_tool_calls ADD COLUMN result_full TEXT NOT NULL DEFAULT ''")
+        conn.execute("UPDATE ai_tool_calls SET result_full = result_json WHERE result_full = ''")
+
+
+def _ensure_todo_priority_check(conn) -> None:
+    """P2.5 硬化：todos.priority ∈ {0,1,2}（启动自愈，幂等）。
+
+    取舍：SQLite 不支持 ALTER TABLE ADD CHECK，且工作库是 ATTACH 进来的
+    workspace schema，重建表会牵动跨库引用（pomodoro.todo_id / 计划阶段关联），
+    中断时还有丢数据风险。因此采用两个 BEFORE 触发器：
+      - 只拦新写入，不改写历史行 → 迁移绝不丢数据；
+      - CREATE TRIGGER IF NOT EXISTS → 重复执行无副作用；
+      - 约束效果与 CHECK 等价（非法值 ABORT），HTTP/工具层校验仍是第一道防线。
+    """
+    guard = ("WHEN NEW.priority IS NOT NULL AND NEW.priority NOT IN (0, 1, 2) "
+             "BEGIN SELECT RAISE(ABORT, 'todos.priority must be 0, 1 or 2'); END")
+    conn.execute(
+        "CREATE TRIGGER IF NOT EXISTS workspace.trg_todos_priority_insert "
+        f"BEFORE INSERT ON todos FOR EACH ROW {guard}")
+    conn.execute(
+        "CREATE TRIGGER IF NOT EXISTS workspace.trg_todos_priority_update "
+        f"BEFORE UPDATE OF priority ON todos FOR EACH ROW {guard}")
+
+
 def run(quiet: bool = False) -> None:
     db.init()
     conn = db.conn()
@@ -423,7 +535,10 @@ def run(quiet: bool = False) -> None:
     _ensure_focus_links(conn)
     _ensure_file_starred(conn)
     _ensure_ai_agent_schema(conn)
+    _ensure_ai_tool_result_full(conn)
     _ensure_plan_schema(conn)
+    _ensure_agent_v2_schema(conn)
+    _ensure_todo_priority_check(conn)
     for sql in INDEXES:
         conn.execute(sql)
     _seed(conn)

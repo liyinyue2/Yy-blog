@@ -22,6 +22,7 @@ const routes = [
     children: [
       { path: '', redirect: '/space/dashboard' },
       { path: 'dashboard', name: 'space-dashboard', component: () => import('./space/SpaceDashboard.vue') },
+      { path: 'alerts', name: 'space-alerts', component: () => import('./space/SpaceAlerts.vue') },
 
       // 网站管理（write 直接进文章面板并自动开编辑器；其余具体子项先于 :panel 匹配）
       { path: 'site/pages', ...plan('页面管理', 'S3',
@@ -96,7 +97,7 @@ router.beforeEach(to => {
 
 /* 记录最近访问（工作台「最近访问」组件读取） */
 const TITLES = {
-  dashboard: '工作台', notes: '知识库', files: '云文件', todos: '待办事项', pomodoro: '番茄钟', system: '系统状态',
+  dashboard: '工作台', alerts: '提醒', notes: '知识库', files: '云文件', todos: '待办事项', pomodoro: '番茄钟', system: '系统状态',
   workspace: '网站概览', articles: '文章列表', categories: '分类管理', tags: '标签管理', messages: '留言管理',
   subscribers: '订阅者', music: '音乐管理', playlists: '歌单', projects: '项目', cloud: '云盘', settings: '站点设置',
   audit: '审计日志', admins: '管理员', write: '写文章',

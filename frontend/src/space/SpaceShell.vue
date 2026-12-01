@@ -4,7 +4,7 @@
  * 两栏导航：第 1 列分区图标（6 项），第 2 列当前分区的子项（≤12 项），避免一屏塞 40 多个链接。
  * 登录门、聚合搜索、确认模态由本壳统一持有。
  */
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, provide, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api, login, logout, isAuthed } from '../api/client'
 import ConfirmDialog from '../components/ui/ConfirmDialog.vue'
@@ -24,7 +24,13 @@ const ICONS = {
 
 /* 分区 → 子项（子项即面板，不再嵌套三级标题） */
 const SECTIONS = [
-  { key: 'dashboard', label: '工作台', base: '/space/dashboard', items: [{ label: '概览面板', to: '/space/dashboard' }] },
+  {
+    key: 'dashboard', label: '工作台', base: '/space/dashboard',
+    items: [
+      { label: '概览面板', to: '/space/dashboard' },
+      { label: '提醒', to: '/space/alerts', badge: 'alerts' },
+    ],
+  },
   {
     key: 'site', label: '网站管理', base: '/space/site/workspace',
     items: [
@@ -81,6 +87,7 @@ const SECTIONS = [
 ]
 
 const sectionOf = path => {
+  if (path.startsWith('/space/alerts')) return 'dashboard'
   if (path.startsWith('/space/site')) return 'site'
   if (path.startsWith('/space/notes') || path.startsWith('/space/files')
       || path.startsWith('/space/projects-manage') || path.startsWith('/space/learning')) return 'personal'
@@ -99,6 +106,16 @@ const gateErr = ref('')
 const gating = ref(false)
 const active = ref(sectionOf(route.path))
 
+/* 提醒角标：登录/进入空间时拉取一次，不轮询；子页面处理完提醒后主动回调刷新 */
+const alertBadge = ref(0)
+const loadAlertBadge = async () => {
+  const r = await api('/api/space/plans/alerts?status=open&limit=1')
+  if (!r.ok || !r.data || !r.data.open_counts) return
+  const c = r.data.open_counts
+  alertBadge.value = Number(c.high || 0) + Number(c.medium || 0) + Number(c.info || 0)
+}
+provide('refreshAlertBadge', loadAlertBadge)
+
 const isAi = computed(() => route.path.startsWith('/space/ai'))
 const AI_TABS = (SECTIONS.find(s => s.key === 'ai') || { items: [] }).items
 const current = computed(() => SECTIONS.find(s => s.key === active.value) || SECTIONS[0])
@@ -112,11 +129,11 @@ const pickSection = s => { active.value = s.key; go(s.base) }
 const doLogin = async () => {
   gating.value = true; gateErr.value = ''
   const r = await login(username.value.trim(), password.value)
-  if (r.ok) { authed.value = true; startClock() }
+  if (r.ok) { authed.value = true; startClock(); loadAlertBadge() }
   else gateErr.value = r.error || '登录失败'
   gating.value = false
 }
-const doLogout = () => { logout(); authed.value = false }
+const doLogout = () => { logout(); authed.value = false; alertBadge.value = 0 }
 const onUnauthorized = () => { authed.value = false }
 
 /* 顶栏时钟 */
@@ -154,7 +171,7 @@ const openHit = hit => {
   go(hit.url)
 }
 
-onMounted(() => { if (authed.value) startClock() })
+onMounted(() => { if (authed.value) { startClock(); loadAlertBadge() } })
 onBeforeUnmount(() => { clearInterval(timer); clearTimeout(searchTimer) })
 </script>
 
@@ -190,7 +207,10 @@ onBeforeUnmount(() => { clearInterval(timer); clearTimeout(searchTimer) })
       <p class="rail-title">{{ current.label }}</p>
       <div class="rail-list" v-slide-ball="{ radius: 'var(--r-s)' }">
         <button v-for="it in current.items" :key="it.to" type="button" class="rail-item"
-                :class="{ 'is-active': isOn(it.to) }" @click="go(it.to)">{{ it.label }}</button>
+                :class="{ 'is-active': isOn(it.to) }" @click="go(it.to)">
+          <span>{{ it.label }}</span>
+          <em v-if="it.badge === 'alerts' && alertBadge > 0" class="rail-badge">{{ alertBadge > 99 ? '99+' : alertBadge }}</em>
+        </button>
       </div>
     </aside>
 
@@ -229,3 +249,18 @@ onBeforeUnmount(() => { clearInterval(timer); clearTimeout(searchTimer) })
     <ConfirmDialog />
   </div>
 </template>
+
+<style scoped>
+.rail-badge {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: var(--ai-r-sm, 8px);
+  background: var(--ai-danger, #D9534F);
+  color: #fff;
+  font-size: 10px;
+  font-style: normal;
+  line-height: 16px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+</style>

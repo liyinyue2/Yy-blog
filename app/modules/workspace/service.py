@@ -28,14 +28,21 @@ def list_notes(limit: int = 20, offset: int = 0) -> dict:
     return {"items": rows, "total": total, "limit": limit, "offset": offset}
 
 
-def list_todos(limit: int = 20, offset: int = 0, done: int = -1, project_id: int = -1) -> dict:
+def list_todos(limit: int = 20, offset: int = 0, done: int = -1, project_id: int = -1,
+               after_id: int = 0) -> dict:
     """done=-1 全部 / 1 已完成 / 0 未完成（工具侧需要按状态过滤）。
 
     project_id=-1 全部；>0 只看该项目的任务；0 只看"未归入项目"的任务。
     项目名用 LEFT JOIN 一次性带出（projects 在 main 库，todos 在 workspace 库，
     ATTACH 后可直接跨库 JOIN，避免前端再发 N 个请求）。
+
+    after_id>0 走游标分页：WHERE t.id < after_id 且按 t.id DESC 排序（游标模式下
+    不再按 done/priority 排序，否则 keyset 条件与排序键不一致会漏行）。
+    offset 仍按原排序工作；两种模式不要混用。返回的 offset 在游标模式下表示
+    "已跳过条数"，让执行器的分页信封能算出正确的 has_more。
     """
     limit, offset = paginate(limit, offset)
+    cursor = max(0, int(after_id or 0))
     conn = db.conn()
     clauses: list[str] = []
     params: list = []
@@ -46,16 +53,37 @@ def list_todos(limit: int = 20, offset: int = 0, done: int = -1, project_id: int
         clauses.append("t.project_id = ?")
         params.append(int(project_id))
     where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
-    rows = [dict(r) for r in conn.execute(
-        "SELECT t.id, t.content, t.done, t.due, t.priority, t.created_at, t.project_id,"
-        "       COALESCE(p.name, '') AS project_name"
-        " FROM workspace.todos t LEFT JOIN projects p ON p.id = t.project_id" + where +
-        " ORDER BY t.done ASC, t.priority DESC, t.id DESC LIMIT ? OFFSET ?", params + [limit, offset])]
     total = conn.execute(
         "SELECT COUNT(*) n FROM workspace.todos t" + where, params).fetchone()["n"]
-    return {"items": rows, "total": total, "limit": limit, "offset": offset,
-            "has_more": offset + len(rows) < total,
-            "next_offset": (offset + len(rows)) if offset + len(rows) < total else None}
+
+    if cursor:
+        cwhere = where + (" AND " if where else " WHERE ") + "t.id < ?"
+        cparams = params + [cursor]
+        rows = [dict(r) for r in conn.execute(
+            "SELECT t.id, t.content, t.done, t.due, t.priority, t.created_at, t.project_id,"
+            "       COALESCE(p.name, '') AS project_name"
+            " FROM workspace.todos t LEFT JOIN projects p ON p.id = t.project_id" + cwhere +
+            " ORDER BY t.id DESC LIMIT ?", cparams + [limit + 1])]
+        has_more = len(rows) > limit
+        rows = rows[:limit]
+        remaining = conn.execute(
+            "SELECT COUNT(*) n FROM workspace.todos t" + cwhere, cparams).fetchone()["n"]
+        eff_offset = total - remaining
+    else:
+        rows = [dict(r) for r in conn.execute(
+            "SELECT t.id, t.content, t.done, t.due, t.priority, t.created_at, t.project_id,"
+            "       COALESCE(p.name, '') AS project_name"
+            " FROM workspace.todos t LEFT JOIN projects p ON p.id = t.project_id" + where +
+            " ORDER BY t.done ASC, t.priority DESC, t.id DESC LIMIT ? OFFSET ?",
+            params + [limit, offset])]
+        has_more = offset + len(rows) < total
+        eff_offset = offset
+
+    return {"items": rows, "total": total, "limit": limit, "offset": eff_offset,
+            "has_more": has_more,
+            "next_offset": (eff_offset + len(rows)) if has_more else None,
+            "next_cursor": (rows[-1]["id"] if has_more and rows else None),
+            "after_id": cursor}
 
 
 def now() -> str:

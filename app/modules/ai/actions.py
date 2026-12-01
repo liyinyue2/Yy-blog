@@ -81,18 +81,39 @@ def create_pending(conversation_id: int, call_id: str, tool_name: str,
         return {"id": row["id"], "status": row["status"], "reused": True}
 
 
+def _result_text(result: dict | str) -> str:
+    """工具结果统一成字符串：预览字段与完整字段同源，避免两处口径漂移。"""
+    if isinstance(result, str):
+        return result
+    text = result.get("result", "") if isinstance(result, dict) else ""
+    return text if isinstance(text, str) else json.dumps(text, ensure_ascii=False)
+
+
+def _full_of(row) -> str:
+    """兼容迁移前的行：没有 result_full 时退回预览，绝不返回 None。"""
+    keys = row.keys() if hasattr(row, "keys") else ()
+    if "result_full" in keys and row["result_full"]:
+        return row["result_full"]
+    return row["result_json"] or ""
+
+
 def record_read(conversation_id: int, call_id: str, tool_name: str, args: dict,
                 result: dict, user: dict) -> None:
-    """只读工具也留痕（便于执行轨迹与审计），失败不影响主流程。"""
+    """只读工具也留痕（便于执行轨迹与审计），失败不影响主流程。
+
+    result_json 只存预览，result_full 存完整返回；列表查询不取后者，
+    审计需要原文时走单条查询（actions.get / GET .../actions/{id}）。
+    """
     conn = db.conn()
     try:
+        full = _result_text(result)
         conn.execute(
             """INSERT OR IGNORE INTO ai_tool_calls
-               (conversation_id, tool_call_id, tool_name, args_json, result_json, status,
-                requires_confirmation, idempotency_key, duration_ms, user_id, executed_at)
-               VALUES (?,?,?,?,?,?, 0, ?, ?, ?, datetime('now','localtime'))""",
+               (conversation_id, tool_call_id, tool_name, args_json, result_json, result_full,
+                status, requires_confirmation, idempotency_key, duration_ms, user_id, executed_at)
+               VALUES (?,?,?,?,?,?,?, 0, ?, ?, ?, datetime('now','localtime'))""",
             (conversation_id, call_id, tool_name,
-             json.dumps(args, ensure_ascii=False), result["result"][:MAX_PREVIEW],
+             json.dumps(args, ensure_ascii=False), full[:MAX_PREVIEW], full,
              "done" if result["ok"] else "failed",
              _idem_key(conversation_id, call_id, tool_name, args),
              result["duration_ms"], user.get("id")))
@@ -218,7 +239,8 @@ def _todo_op(args: dict) -> dict:
     return item
 
 
-def serialize(row) -> dict:
+def serialize(row, *, include_full: bool = False) -> dict:
+    """审计记录转输出。默认只带预览；单条查询显式 include_full 才带完整结果。"""
     try:
         args = json.loads(row["args_json"] or "{}")
     except ValueError:
@@ -235,7 +257,7 @@ def serialize(row) -> dict:
             remaining = max(0, int(settings.AGENT_ACTION_TTL - (datetime.now() - made).total_seconds()))
         except (TypeError, ValueError):
             remaining = 0
-    return {
+    item = {
         "id": row["id"],
         "tool": row["tool_name"],
         "args": args,
@@ -250,13 +272,17 @@ def serialize(row) -> dict:
         "requires_confirmation": bool(row["requires_confirmation"]),
         "duration_ms": row["duration_ms"] or 0,
     }
+    if include_full:
+        item["result_full"] = _full_of(row)
+    return item
 
 
 def get(action_id: int) -> dict:
+    """单条查询：附 result_full，供审计/排障取回未被预览截断的原始结果。"""
     row = db.conn().execute("SELECT * FROM ai_tool_calls WHERE id = ?", (action_id,)).fetchone()
     if row is None:
         raise ActionError("动作不存在", 404)
-    item = serialize(row)
+    item = serialize(row, include_full=True)
     if item["status"] == "expired" and row["status"] == "pending":
         db.conn().execute(
             "UPDATE ai_tool_calls SET status='expired' WHERE id=? AND status='pending'",
@@ -275,7 +301,7 @@ def confirm(action_id: int, user: dict, ip: str = "-") -> dict:
 
     if row["status"] in ("done", "failed"):
         return {"ok": row["status"] == "done", "status": row["status"],
-                "duplicate": True, "result": row["result_json"],
+                "duplicate": True, "result": _full_of(row),
                 "message": "该动作已执行，无需重复确认"}
     if row["status"] == "cancelled":
         raise ActionError("动作已取消", 410)
@@ -291,10 +317,10 @@ def confirm(action_id: int, user: dict, ip: str = "-") -> dict:
         (action_id,))
     conn.commit()
     if cur.rowcount != 1:
-        again = conn.execute("SELECT status, result_json FROM ai_tool_calls WHERE id=?",
+        again = conn.execute("SELECT status, result_json, result_full FROM ai_tool_calls WHERE id=?",
                              (action_id,)).fetchone()
         return {"ok": again["status"] == "done", "status": again["status"],
-                "duplicate": True, "result": again["result_json"],
+                "duplicate": True, "result": _full_of(again),
                 "message": "该动作正在执行或已处理"}
 
     tool_name = row["tool_name"]
@@ -316,13 +342,14 @@ def confirm(action_id: int, user: dict, ip: str = "-") -> dict:
         result = execute_tool(tool_name, args, user, ip)
 
     status = "done" if result["ok"] else "failed"
+    full = _result_text(result)
     conn.execute(
         """UPDATE ai_tool_calls
-           SET status=?, result_json=?, duration_ms=?, error=?,
+           SET status=?, result_json=?, result_full=?, duration_ms=?, error=?,
                executed_at=datetime('now','localtime')
            WHERE id=?""",
-        (status, result["result"][:MAX_PREVIEW], result["duration_ms"],
-         "" if result["ok"] else result["result"][:300], action_id))
+        (status, full[:MAX_PREVIEW], full, result["duration_ms"],
+         "" if result["ok"] else full[:300], action_id))
     conn.commit()
     audit_log("ai-tool-confirm", f"{tool_name} id={action_id} ok={result['ok']}",
               ip, user=user.get("username", "-"))

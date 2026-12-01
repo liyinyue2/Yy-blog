@@ -19,7 +19,9 @@ from app.modules.cloud.router import router as cloud_router
 from app.modules.links.router import router as links_router
 from app.modules.music.router import router as music_router
 from app.modules.pages.router import router as pages_router
+from app.modules.knowledge.router import router as knowledge_router
 from app.modules.plans.router import router as plans_router
+from app.modules.reports.router import router as reports_router
 from app.modules.projects.router import router as projects_router
 from app.modules.resources.router import router as resources_router
 from app.modules.space.router import router as space_router
@@ -140,6 +142,8 @@ app.include_router(cloud_router)
 app.include_router(links_router)
 app.include_router(pages_router)
 app.include_router(plans_router)
+app.include_router(reports_router)
+app.include_router(knowledge_router)
 
 
 @app.get("/api/health")

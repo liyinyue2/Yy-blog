@@ -158,6 +158,7 @@ def _action_out(row) -> dict:
 
 @router.get("/actions/{action_id}")
 def get_action(action_id: int, user: dict = Depends(require_admin)):
+    """单条审计详情：附 result_full（完整工具返回）；列表接口仍只给预览。"""
     try:
         return action_store.get(action_id)
     except action_store.ActionError as exc:

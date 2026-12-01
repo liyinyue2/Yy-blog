@@ -1,4 +1,4 @@
-# Y's Space · v4.4.4 + AI P2.4
+# Y's Space · v4.4.4 + AI P2.5
 
 个人博客与个人数字空间合一的单站：公开面只负责展示，`/space` 负责使用与管理。
 后端 FastAPI 模块化单体 + SQLite；前端 Vue 3 + Vite，无 UI 库，玻璃材质自绘。
@@ -105,15 +105,30 @@ docker compose exec app python -m app.scripts.init_admin
 - 仍是「规划中」的分区：页面管理、友链管理、媒体资源、学习记录、日程、智能体、工作流
   （缺对应数据表与接口，需先做 schema 与迁移）。
 - 已实装的空间分区：工作台、云文件、知识库、待办、番茄钟、项目中心、个人资料、账号与安全、
-  界面设置、书签、AI 对话、AI 模型配置、系统状态，以及网站管理的 13 个面板（项目面板内含计划详情）。
-- AI 能力：真实模型接入、Function Calling（注册 16 个工具 / 暴露 13 个）、写入前用户确认、
-  结构化计划生成、分阶段计划持久化与进度跟踪（`workspace.plan_phases`）。
-- AI 对话需要服务端 `.env` 配置 `AI_API_KEY / AI_BASE_URL / AI_MODEL`，未配置时页面会明确提示；
+  界面设置、书签、AI 对话、AI 模型配置、系统状态，以及网站管理的 13 个面板（项目面板内含计划详情）；
+  P2.5 增加 AI 执行过程可视化、周报复盘、个人知识关联三个面板。
+- AI 能力：真实模型接入、Function Calling（注册 21 个工具，`.env` 白名单当前暴露 18 个）、
+  写入前用户确认、结构化计划生成、分阶段计划持久化与进度跟踪（`workspace.plan_phases`）。
+  新增工具必须同步写进 `AGENT_TOOL_ALLOWLIST`，否则模型看不到也执行不了。
+- AI 对话需要服务端配置 `AI_BASE_URL / AI_MODEL`（本地推理服务 `AI_API_KEY` 可留空），
+  未配置时页面会明确提示；DB 内配置优先于 `.env`，`.env` 改动需重启实例；
   写入能力由 `AGENT_ALLOW_WRITE` 与 `AGENT_TOOL_ALLOWLIST` 控制。
+- 审计留痕：`ai_tool_calls.result_json` 只存前 400 字符预览供列表使用；
+  完整返回存 `result_full`，仅单条查询 `GET /api/space/ai/actions/{id}` 返回。
+- 数据约束：`todos.priority` 由 workspace 库的两个 BEFORE 触发器约束为 0/1/2
+  （SQLite 无法对已有表 ADD CHECK）；迁移幂等且只拦新写入，历史非法值不会被自动改写。
+- 删除项目：阶段随项目删除，待办保留并仅把 `phase_id` 回填 0；
+  `todos.project_id`、`pomodoro_sessions.project_id`、`plan_adjustments`、`plan_alerts`
+  仍可能留下对已删项目的逻辑引用，尚无级联清理。
+- 列表工具 `list_todos / list_projects / list_files / list_pomodoro` 支持 `after_id` 游标
+  （配 `next_cursor` 翻页，并发写入下不重复）；`offset` 保留兼容。游标模式按 `id` 倒序，
+  与 offset 模式的排序口径不同，同一轮遍历不要混用。
 - 音乐中心：公开页只做展示与播放；歌单在「网站管理 → 歌单」里维护，数据存 `music.db`，对所有访客一致。
 - 单管理员；文章与留言列表未分页；文章编辑器是 HTML 文本 + 预览，不是所见即所得。
+- 计划详情页仍只读，勾选任务需到待办页；阶段批量调期无入口，只能逐条 `update_todo`。
+- Docker 镜像实际构建未验证；玻璃效果仅在同一浏览器人工复验过。
 - 资源库内容为示例条目，替换 `content/resources.json` 即可。
 
 ## 版本
 
-当前 `4.4.4`（见 `VERSION` 与 `CHANGELOG.md`），AI 能力至 P2.4。
+当前 `4.4.4`（见 `VERSION` 与 `CHANGELOG.md`），AI 能力至 P2.5 + 稳定性硬化。

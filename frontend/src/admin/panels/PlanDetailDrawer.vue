@@ -1,7 +1,11 @@
 <script setup>
 /**
- * 计划详情抽屉 —— 阶段、任务、进度、建议（只读）
- * 进度全部来自后端按 todos.done/due 的现算结果，前端不做任何估算。
+ * 计划详情抽屉 —— 阶段、任务、进度、风险预警、调整方案
+ *
+ * 数据纪律：
+ * - 进度、差异、风险全部来自后端现算（todos.done / due / 阶段日期），前端不做估算；
+ * - 调整方案是「草稿」：生成时不改任何业务数据，只有点「确认应用」才落库；
+ * - 应用后重新拉取详情，看到的是数据库真实值，不做乐观更新。
  */
 import { ref, computed, watch } from 'vue'
 import { api, errOf } from '../../api/client'
@@ -11,29 +15,79 @@ const emit = defineEmits(['close'])
 
 const detail = ref(null)
 const progress = ref(null)
+const analysis = ref(null)
+const pendingAdj = ref(null)
 const state = ref('loading')
 const note = ref('')
+const busy = ref(false)
+const msg = ref('')
 
-const load = async () => {
+const base = computed(() => `/api/space/plans/${props.projectId}`)
+
+const load = async (silent = false) => {
   if (!props.projectId) return
-  state.value = 'loading'; note.value = ''
-  const [d, p] = await Promise.all([
-    api(`/api/space/plans/${props.projectId}`),
-    api(`/api/space/plans/${props.projectId}/progress`),
+  if (!silent) state.value = 'loading'
+  note.value = ''
+  const [d, p, a, adj] = await Promise.all([
+    api(base.value),
+    api(`${base.value}/progress`),
+    api(`${base.value}/analysis`),
+    api(`${base.value}/adjustments?status=proposed&limit=1`),
   ])
   if (!d.ok) { state.value = 'error'; note.value = errOf(d.data, '该项目还没有分阶段计划'); return }
   detail.value = d.data
   progress.value = p.ok ? p.data : null
+  analysis.value = a.ok ? a.data : null
+  pendingAdj.value = adj.ok ? (adj.data.items?.[0] || null) : null
   state.value = 'ok'
 }
-watch(() => props.projectId, load, { immediate: true })
+watch(() => props.projectId, () => load(), { immediate: true })
 
 const plan = computed(() => detail.value?.plan || {})
 const prog = computed(() => detail.value?.progress || {})
 const phases = computed(() => detail.value?.phases || [])
 const suggestions = computed(() => progress.value?.suggestions || [])
+const gaps = computed(() => analysis.value?.gaps || [])
+const LEVEL_TEXT = { high: '高风险', medium: '需关注', info: '提示' }
 
 const STATUS_TEXT = { pending: '未开始', active: '进行中', done: '已完成' }
+
+const flash = text => { msg.value = text; setTimeout(() => { if (msg.value === text) msg.value = '' }, 4000) }
+
+const propose = async () => {
+  busy.value = true; msg.value = ''
+  const r = await api(`${base.value}/adjustments`, { method: 'POST', body: '{}' })
+  busy.value = false
+  if (!r.ok) { flash(errOf(r.data, '生成失败：当前可能没有需要调整的差异')); return }
+  await load(true)
+  flash('方案已生成，确认后才会修改截止日期')
+}
+
+const applyAdj = async () => {
+  if (!pendingAdj.value) return
+  busy.value = true
+  const r = await api(`${base.value}/adjustments/${pendingAdj.value.id}/apply`, { method: 'POST' })
+  busy.value = false
+  if (!r.ok) { flash(errOf(r.data, '应用失败，请重新生成方案')); return }
+  const n = r.data?.applied || {}
+  await load(true)
+  flash(`已应用：${n.todos || 0} 条任务、${n.phases || 0} 个阶段`)
+}
+
+const rejectAdj = async () => {
+  if (!pendingAdj.value) return
+  busy.value = true
+  const r = await api(`${base.value}/adjustments/${pendingAdj.value.id}/reject`, { method: 'POST' })
+  busy.value = false
+  if (!r.ok) { flash(errOf(r.data, '操作失败')); return }
+  pendingAdj.value = null
+  flash('已忽略该方案，数据未变')
+}
+
+const dismiss = async (alertId) => {
+  const r = await api(`/api/space/plans/alerts/${alertId}/dismiss`, { method: 'POST' })
+  if (r.ok) analysis.value = { ...analysis.value, gaps: gaps.value }
+}
 </script>
 
 <template>
@@ -65,6 +119,69 @@ const STATUS_TEXT = { pending: '未开始', active: '进行中', done: '已完�
           </div>
           <div class="bar"><i :style="{ width: (prog.rate || 0) + '%' }"></i></div>
         </div>
+
+        <!-- 风险预警：全部由后端差异分析得出 -->
+        <section class="block risk">
+          <header class="block-head">
+            <h4>风险预警</h4>
+            <span v-if="analysis?.summary" class="hint">
+              按时间应完成 {{ analysis.expected_rate ?? '—' }}%
+              <template v-if="analysis.lag_points"> · 落后 {{ analysis.lag_points }} 个百分点</template>
+            </span>
+          </header>
+          <ul v-if="gaps.length" class="gap-list">
+            <li v-for="g in gaps" :key="g.kind" :class="'lv-' + g.level">
+              <div class="gap-top">
+                <em class="g-tag" :class="'p-' + (g.level === 'high' ? 'urgent' : 'important')">
+                  {{ LEVEL_TEXT[g.level] || g.level }}
+                </em>
+                <b>{{ g.title }}</b>
+              </div>
+              <p>{{ g.detail }}</p>
+            </li>
+          </ul>
+          <p v-else class="hint">未检测到逾期或进度异常。</p>
+        </section>
+
+        <!-- 调整方案：草稿 → 确认 → 落库 -->
+        <section class="block adjust">
+          <header class="block-head">
+            <h4>调整方案</h4>
+            <button type="button" class="g-btn--sm" :disabled="busy || !gaps.length"
+                    @click="propose">生成方案</button>
+          </header>
+
+          <p v-if="!pendingAdj" class="hint">
+            按实际偏差生成顺延方案（只顺延逾期任务与超期阶段，不删除、不跨阶段搬移）。
+            生成后需确认才会修改真实数据。
+          </p>
+
+          <template v-else>
+            <p class="adj-title">{{ pendingAdj.title }}</p>
+            <p class="hint">{{ pendingAdj.reason }}</p>
+            <table class="diff">
+              <thead><tr><th>对象</th><th>当前</th><th>调整后</th></tr></thead>
+              <tbody>
+                <tr v-for="t in pendingAdj.diff.todos" :key="'t' + t.id">
+                  <td class="cell-name">{{ t.title }}</td>
+                  <td>{{ t.before.due || '—' }}</td>
+                  <td class="after">{{ t.after.due }}</td>
+                </tr>
+                <tr v-for="ph in pendingAdj.diff.phases" :key="'p' + ph.id">
+                  <td class="cell-name">阶段：{{ ph.name }}</td>
+                  <td>{{ ph.before.end_date || '—' }}</td>
+                  <td class="after">{{ ph.after.end_date }}</td>
+                </tr>
+              </tbody>
+            </table>
+            <div class="adj-actions">
+              <button type="button" class="g-btn--sm is-primary" :disabled="busy"
+                      @click="applyAdj">确认应用</button>
+              <button type="button" class="g-btn--sm" :disabled="busy" @click="rejectAdj">忽略</button>
+              <span class="hint">应用前会逐条校验数据是否被改动，不一致则整笔回滚。</span>
+            </div>
+          </template>
+        </section>
 
         <p v-if="detail.current_phase" class="hint">
           当前阶段：<b>{{ detail.current_phase.name }}</b>
@@ -111,8 +228,10 @@ const STATUS_TEXT = { pending: '未开始', active: '进行中', done: '已完�
               {{ s.text }}
             </li>
           </ul>
-          <p class="hint">建议仅供参考；修改截止日期需在对话中确认后执行。</p>
+          <p class="hint">建议仅供参考；修改截止日期需生成方案并确认后执行。</p>
         </section>
+
+        <p v-if="msg" class="toast">{{ msg }}</p>
       </template>
     </div>
   </div>
@@ -137,6 +256,27 @@ const STATUS_TEXT = { pending: '未开始', active: '进行中', done: '已完�
 .bar { height: 8px; border-radius: 999px; background: #edeef2; overflow: hidden; }
 .bar.sm { height: 5px; margin: 6px 0 8px; }
 .bar i { display: block; height: 100%; background: var(--accent, #0a84ff); border-radius: 999px; transition: width .3s ease; }
+
+.block { border: 1px solid #e8eaf0; border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+.block-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.block-head h4 { margin: 0; font-size: 13px; }
+.gap-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.gap-list li { border-left: 2px solid #e8eaf0; padding-left: 10px; }
+.gap-list li.lv-high { border-left-color: #e5484d; }
+.gap-list li.lv-medium { border-left-color: #d9a300; }
+.gap-top { display: flex; align-items: center; gap: 8px; }
+.gap-top b { font-size: 12.5px; }
+.gap-list p { margin: 4px 0 0; font-size: 11.5px; line-height: 1.6; color: var(--ink-2, #55555a); }
+
+.adjust .adj-title { margin: 0; font-size: 12.5px; font-weight: 600; }
+.diff { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+.diff th { text-align: left; font-weight: 500; color: var(--ink-2, #8a9099); padding: 4px 6px; border-bottom: 1px solid #e8eaf0; }
+.diff td { padding: 5px 6px; border-bottom: 1px solid #f2f3f6; }
+.cell-name { max-width: 210px; overflow-wrap: anywhere; }
+.diff .after { color: #0a6cd6; font-variant-numeric: tabular-nums; }
+.adj-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.g-btn--sm.is-primary { background: #20242c; color: #fff; border-color: #20242c; }
+
 .phase { border: 1px solid #e8eaf0; border-radius: 12px; padding: 12px 14px; }
 .phase.is-active { border-color: #cfe0ff; background: #fbfdff; }
 .phase-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
@@ -155,4 +295,5 @@ const STATUS_TEXT = { pending: '未开始', active: '进行中', done: '已完�
 .suggest li.lv-high { color: #b42318; }
 .suggest li.lv-medium { color: #8a5a00; }
 .suggest li.lv-info { color: var(--ink-2, #55555a); }
+.toast { margin: 0; padding: 8px 12px; border-radius: 10px; background: #f2f5fb; font-size: 12px; color: #20242c; }
 </style>

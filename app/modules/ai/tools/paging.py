@@ -8,6 +8,8 @@
     limit/offset 本次请求的窗口
     has_more     是否还有下一页
     next_offset  下一页的 offset；无下一页时为 null
+    next_cursor  下一页的游标（当前页最后一条的 id）；无下一页时为 null
+                 传 after_id=next_cursor 走游标分页，规避并发写入导致的 offset 漂移
 
 设计约束：
 - 分页由工具层的 limit/offset 决定，执行器只做"字符预算"内的缩量，
@@ -46,6 +48,10 @@ def envelope(items, total, limit: int, offset: int) -> dict:
     # 防御：total 小于"已翻过的 + 本页"时，说明统计口径有误，以实际可达量为准
     total = max(total, offset + returned)
     has_more = offset + returned < total
+    # 游标取当前页最后一条的 id。游标模式下 service 把 offset 置为"已跳过条数"，
+    # 因此执行器 _fit 二次调用 envelope 时仍能算出一致的 has_more / next_cursor。
+    last = items[-1] if items else None
+    next_cursor = (last.get("id") if isinstance(last, dict) else None) if has_more else None
     return {
         "total": total,
         "returned": returned,
@@ -54,6 +60,7 @@ def envelope(items, total, limit: int, offset: int) -> dict:
         "offset": offset,
         "has_more": has_more,
         "next_offset": (offset + returned) if has_more else None,
+        "next_cursor": next_cursor,
     }
 
 
@@ -62,5 +69,8 @@ def next_page_hint(page: dict, unit: str = "条") -> str:
     if not page.get("has_more"):
         return ""
     remain = page["total"] - page["offset"] - page["returned"]
+    if page.get("after_id") and page.get("next_cursor") is not None:
+        return (f"还有 {remain} {unit}未返回；如需完整清单，"
+                f"用 after_id={page['next_cursor']} 继续查询（limit 不变）")
     return (f"还有 {remain} {unit}未返回；如需完整清单，用 offset={page['next_offset']} "
             f"继续查询（limit 不变）")

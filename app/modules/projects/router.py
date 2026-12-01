@@ -157,13 +157,9 @@ def admin_update_project(pid: int, body: ProjectBody, request: Request,
 
 @router.delete("/api/admin/projects/{pid}")
 def admin_delete_project(pid: int, request: Request, user: dict = Depends(require_admin)):
-    row = _get_project(pid)
-    conn = db.conn()
-    conn.execute("DELETE FROM projects WHERE id = ?", (pid,))  # 日志随 ON DELETE CASCADE
-    conn.commit()
-    audit_log("project-delete", f"{row['slug']} (id={pid})",
-              client_ip(request), user=user["username"])
-    return {"ok": True, "deleted": pid}
+    _get_project(pid)   # 不存在仍返回 404，行为不变
+    # 清理逻辑收敛到 service：阶段随项目删除，待办只解绑不删除
+    return project_service.delete(pid, user=user, ip=client_ip(request))
 
 
 @router.get("/api/admin/projects/{pid}/logs")

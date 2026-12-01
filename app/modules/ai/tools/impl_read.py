@@ -43,6 +43,9 @@ class SearchSpaceArgs(BaseModel):
 class ListTodosArgs(BaseModel):
     limit: int = Field(default=20, ge=1, le=50, description="本页返回条数上限（1-50）")
     offset: int = Field(default=0, ge=0, description="分页偏移；查下一页时传上一页的 next_offset")
+    after_id: int = Field(default=0, ge=0,
+                          description="游标分页：只返回 id 小于该值的记录，传上一页的 next_cursor；"
+                                      "与 offset 二选一，游标模式按 id 倒序")
     done: int = Field(default=-1, ge=-1, le=1,
                       description="筛选状态：-1 全部，0 未完成，1 已完成")
     project_id: int = Field(default=-1, ge=-1,
@@ -53,11 +56,15 @@ class ListProjectsArgs(BaseModel):
     visibility: str = Field(default="", description="可填 public / private，留空返回全部")
     limit: int = Field(default=20, ge=1, le=50, description="本页返回条数上限（1-50）")
     offset: int = Field(default=0, ge=0, description="分页偏移；查下一页时传上一页的 next_offset")
+    after_id: int = Field(default=0, ge=0,
+                          description="游标分页：只返回 id 小于该值的记录，传上一页的 next_cursor")
 
 
 class ListPomodoroArgs(BaseModel):
     limit: int = Field(default=20, ge=1, le=50, description="返回最近多少条记录（1-50）")
     offset: int = Field(default=0, ge=0, description="分页偏移；查下一页时传上一页的 next_offset")
+    after_id: int = Field(default=0, ge=0,
+                          description="游标分页：只返回 id 小于该值的记录，传上一页的 next_cursor")
     project_id: int = Field(default=-1, ge=-1,
                             description="只看某个项目的专注记录，传项目 ID；-1 全部")
 
@@ -70,6 +77,8 @@ class ListFilesArgs(BaseModel):
     q: str = Field(default="", max_length=80, description="文件名关键词，留空返回最近文件")
     limit: int = Field(default=20, ge=1, le=50, description="本页返回条数上限（1-50）")
     offset: int = Field(default=0, ge=0, description="分页偏移；查下一页时传上一页的 next_offset")
+    after_id: int = Field(default=0, ge=0,
+                          description="游标分页：只返回 id 小于该值的记录，传上一页的 next_cursor")
 
 
 # ---------- 处理器 ----------
@@ -98,12 +107,14 @@ def _search_space(args: SearchSpaceArgs) -> dict:
 
 def _list_todos(args: ListTodosArgs) -> dict:
     data = _db_call("待办", workspace_service.list_todos,
-                    args.limit, args.offset, args.done, args.project_id)
+                    args.limit, args.offset, args.done, args.project_id, args.after_id)
     items = [{"id": r["id"], "content": (r["content"] or "")[:200],
               "done": bool(r["done"]), "due": r["due"] or "", "priority": r["priority"],
               "project": r.get("project_name") or ""}
              for r in data["items"]]
-    page = envelope(items, data["total"], args.limit, args.offset)
+    # 游标模式下 service 把 offset 换算为已跳过条数，信封的 has_more 才自洽
+    page = envelope(items, data["total"], args.limit, data["offset"])
+    page["after_id"] = args.after_id
     hint = next_page_hint(page)
     if hint:
         page["hint"] = hint
@@ -112,12 +123,13 @@ def _list_todos(args: ListTodosArgs) -> dict:
 
 def _list_projects(args: ListProjectsArgs) -> dict:
     data = _db_call("项目", project_service.list_projects_page,
-                    args.visibility, args.limit, args.offset)
+                    args.visibility, args.limit, args.offset, args.after_id)
     items = [{"id": r["id"], "slug": r["slug"], "name": r["name"],
               "status": r["status"], "progress": r["progress"],
               "tech": (r.get("tech_stack") or [])[:8],
               "summary": (r["summary"] or "")[:EXCERPT_LIMIT]} for r in data["items"]]
-    page = envelope(items, data["total"], args.limit, args.offset)
+    page = envelope(items, data["total"], args.limit, data["offset"])
+    page["after_id"] = args.after_id
     hint = next_page_hint(page)
     if hint:
         page["hint"] = hint
@@ -126,13 +138,14 @@ def _list_projects(args: ListProjectsArgs) -> dict:
 
 def _list_pomodoro(args: ListPomodoroArgs) -> dict:
     data = _db_call("番茄钟", space_service.list_pomodoro,
-                    args.limit, args.offset, args.project_id)
+                    args.limit, args.offset, args.project_id, args.after_id)
     items = [{"id": r["id"], "label": (r["label"] or "")[:60], "minutes": r["minutes"],
               "completed": bool(r["completed"]), "started_at": r["started_at"],
               "todo": (r.get("todo_content") or "")[:80],
               "project": r.get("project_name") or ""}
              for r in data["items"]]
-    page = envelope(items, data["total"], args.limit, args.offset)
+    page = envelope(items, data["total"], args.limit, data["offset"])
+    page["after_id"] = args.after_id
     page["today_completed"] = data["today"]
     page["returned_minutes"] = sum(i["minutes"] or 0 for i in items)
     hint = next_page_hint(page)
@@ -153,12 +166,13 @@ def _focus_summary(args: FocusSummaryArgs) -> dict:
 
 def _list_files(args: ListFilesArgs) -> dict:
     data = _db_call("文件", cloud_service.list_files_page,
-                    args.limit, args.offset, args.q, -1)
+                    args.limit, args.offset, args.q, -1, args.after_id)
     # 只给元信息：不给下载地址、不给存储路径
     items = [{"id": r["id"], "name": r["original_name"], "size": r["size"],
               "type": r["mime"] or "未知", "starred": bool(r["is_starred"]),
               "created_at": r["created_at"]} for r in data["items"]]
-    page = envelope(items, data["total"], args.limit, args.offset)
+    page = envelope(items, data["total"], args.limit, data["offset"])
+    page["after_id"] = args.after_id
     hint = next_page_hint(page)
     if hint:
         page["hint"] = hint
@@ -179,13 +193,13 @@ def register_readonly_tools() -> None:
     ))
     registry.register(ToolSpec(
         name="list_todos",
-        description="分页查询待办事项列表，可按完成状态与项目筛选。返回 total/returned/has_more/next_offset；用户要完整清单而 has_more 为真时，用 next_offset 继续查。",
+        description="分页查询待办事项列表，可按完成状态与项目筛选。返回 total/returned/has_more/next_offset/next_cursor；用户要完整清单而 has_more 为真时，用 next_cursor 作为 after_id 继续查（并发写入下不会重复）。",
         args_model=ListTodosArgs,
         handler=_list_todos,
     ))
     registry.register(ToolSpec(
         name="list_projects",
-        description="分页查询项目列表及其状态与完成进度。返回 total/returned/has_more/next_offset，下一页用 next_offset。",
+        description="分页查询项目列表及其状态与完成进度。返回 total/returned/has_more/next_offset/next_cursor，优先用 next_cursor 作为 after_id 翻页。",
         args_model=ListProjectsArgs,
         handler=_list_projects,
     ))
@@ -204,7 +218,7 @@ def register_readonly_tools() -> None:
     ))
     registry.register(ToolSpec(
         name="list_files",
-        description="分页查询私人网盘的文件元信息（名称、大小、是否收藏），不能下载文件内容。返回 total/returned/has_more/next_offset。",
+        description="分页查询私人网盘的文件元信息（名称、大小、是否收藏），不能下载文件内容。返回 total/returned/has_more/next_offset/next_cursor。",
         args_model=ListFilesArgs,
         handler=_list_files,
     ))

@@ -5,11 +5,15 @@
 """
 from app.core.config import settings
 from app.modules.ai.tools.impl_plan import register_plan_tools
+from app.modules.ai.tools.impl_plan_ops import register_plan_ops_tools
+from app.modules.ai.tools.impl_report import register_report_tools
 from app.modules.ai.tools.impl_read import register_readonly_tools
 from app.modules.ai.tools.registry import ToolSpec, registry
 
 register_readonly_tools()
 register_plan_tools()
+register_plan_ops_tools()
+register_report_tools()
 if settings.AGENT_ALLOW_WRITE:
     from app.modules.ai.tools.impl_write import register_write_tools
 

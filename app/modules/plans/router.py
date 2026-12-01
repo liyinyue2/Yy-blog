@@ -1,15 +1,62 @@
-"""计划详情 API：阶段、进度与建议（全部 require_admin，只读）。
+"""计划详情与调整 API（P2.4 + P2.5，全部 require_admin）。
 
-进度一律由 plans.service 从 todos.done / due 现算，
-接口不接受也不返回任何"模型生成的百分比"。
+只读部分（P2.4）：阶段、进度、阶段任务。
+P2.5 新增：差异分析、调整提案（生成 / 列表 / 应用 / 拒绝）、风险提醒（扫描 / 列表 / 忽略）。
+
+两条硬规矩：
+1. 进度、差异、风险全部由 `plans.service` / `plans.analysis` 现算，接口不接受百分比入参；
+2. 提案的「生成」与「应用」分离，应用在单事务内完成且逐条校验前置值，
+   校验失败整笔回滚——不存在"改了一半"的中间态。
 """
+import asyncio
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
 
 from app.core.security import require_admin
+from app.modules.plans import adjust, alerts, analysis
 from app.modules.plans import service as plan_service
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/space/plans", tags=["plans"])
 
+ALERT_SCAN_INTERVAL = 1800   # 30 分钟一次；启动后先等 60 秒，避开启动峰值
+_scheduler_task: asyncio.Task | None = None
+
+
+class AdjustmentRequest(BaseModel):
+    shift_days: int = Field(default=0, ge=0, le=30,
+                            description="顺延天数；0 表示按偏差自动推算")
+
+
+# ---------------- 风险提醒 ----------------
+# 注意：/alerts* 必须注册在 /{project_id} 之前，否则 "alerts" 会被当成 project_id 转换失败
+
+@router.get("/alerts")
+def list_alerts(project_id: int = 0, status: str = "open", limit: int = 50,
+                user: dict = Depends(require_admin)):
+    return alerts.list_alerts(project_id, status, limit)
+
+
+@router.post("/alerts/scan")
+def scan_alerts(project_id: int = 0, user: dict = Depends(require_admin)):
+    try:
+        return alerts.scan(project_id or None)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@router.post("/alerts/{alert_id}/dismiss")
+def dismiss_alert(alert_id: int, user: dict = Depends(require_admin)):
+    try:
+        return alerts.dismiss(alert_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+# ---------------- 计划清单与详情 ----------------
 
 @router.get("")
 def list_plans(user: dict = Depends(require_admin)):
@@ -47,3 +94,77 @@ def phase_tasks(project_id: int, phase_id: int, done: int = -1,
         tasks = [t for t in tasks if int(t["done"]) == done]
     return {"phase_id": phase_id, "name": phase["name"], "total": len(tasks),
             "items": tasks}
+
+
+# ---------------- 差异分析 ----------------
+
+@router.get("/{project_id}/analysis")
+def plan_analysis(project_id: int, user: dict = Depends(require_admin)):
+    data = analysis.analyze_gaps(project_id)
+    if data is None:
+        raise HTTPException(status_code=404, detail="该项目没有分阶段计划")
+    data["suggested_shift_days"] = analysis.drift_days(data)
+    return data
+
+
+# ---------------- 调整提案 ----------------
+
+@router.get("/{project_id}/adjustments")
+def list_adjustments(project_id: int, status: str = "", limit: int = 20,
+                     user: dict = Depends(require_admin)):
+    return {"items": adjust.list_adjustments(project_id, status, limit)}
+
+
+@router.post("/{project_id}/adjustments")
+def create_adjustment(project_id: int, body: AdjustmentRequest,
+                      user: dict = Depends(require_admin)):
+    try:
+        return adjust.build_proposal(project_id, "reschedule", body.shift_days)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.post("/{project_id}/adjustments/{adjustment_id}/apply")
+def apply_adjustment(project_id: int, adjustment_id: int,
+                     user: dict = Depends(require_admin)):
+    try:
+        return adjust.apply_proposal(project_id, adjustment_id, user)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.post("/{project_id}/adjustments/{adjustment_id}/reject")
+def reject_adjustment(project_id: int, adjustment_id: int,
+                      user: dict = Depends(require_admin)):
+    try:
+        return adjust.reject_proposal(project_id, adjustment_id, user)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+# ---------------- 定时体检 ----------------
+
+async def _alert_loop() -> None:
+    """后台体检循环：异常吞掉并记日志，不能因为一次失败让任务死掉。"""
+    await asyncio.sleep(60)
+    while True:
+        try:
+            await asyncio.to_thread(alerts.scan)
+        except Exception as exc:                      # noqa: BLE001
+            logger.warning("计划风险体检失败：%s", exc)
+        await asyncio.sleep(ALERT_SCAN_INTERVAL)
+
+
+@router.on_event("startup")
+async def _start_alert_scheduler() -> None:
+    global _scheduler_task
+    if _scheduler_task is None or _scheduler_task.done():
+        _scheduler_task = asyncio.create_task(_alert_loop())
+
+
+@router.on_event("shutdown")
+async def _stop_alert_scheduler() -> None:
+    global _scheduler_task
+    if _scheduler_task is not None:
+        _scheduler_task.cancel()
+        _scheduler_task = None

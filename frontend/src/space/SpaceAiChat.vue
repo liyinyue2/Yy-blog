@@ -1,14 +1,21 @@
 <script setup>
 /**
- * AI 对话（AI 中心重设计 v2）
- * 功能不变：会话 CRUD、SSE 流式、工具轨迹、错误事件、两阶段确认。
- * 新增：工作状态机（thinking/tool_running/composing/streaming/completed/failed/interrupted）、
- * 欢迎态快捷建议、工具卡可展开、确认卡操作预览与过期倒计时、移动端历史抽屉。
- * 视觉：Minimal Modern SaaS —— 中性色、820px 内容限宽、无厚重卡片。
+ * AI 对话（AI 中心重设计 v2 + P2.5 执行过程可视化）
+ *
+ * 状态机只由真实 SSE 事件驱动，不伪造进度：
+ *   thinking（请求已发出，等首个 token）→ tool_running（tool_call）→ composing（tool_result 收齐）
+ *   → action 等待确认 → streaming（正文增量）→ completed / failed / interrupted
+ * 「思考内容」无法从上游获取，所以只写「等待模型响应」，不写「正在分析第 N 步」。
+ *
+ * P2.5 新增：阶段序列（可折叠）、工具卡一行摘要 + 可展开明细、
+ * 周报复盘抽屉（WeeklyReportPanel）、知识关联抽屉（KnowledgeLinks）。
+ * 入口都在对话头部工具条，不改 SpaceShell 的导航结构。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { api, asList, errOf } from '../api/client'
 import { confirmAsk } from '../composables/useConfirm'
+import KnowledgeLinks from './KnowledgeLinks.vue'
+import WeeklyReportPanel from './WeeklyReportPanel.vue'
 
 const convs = ref([])
 const current = ref(null)
@@ -20,6 +27,7 @@ const collapsed = ref(false)
 const drawer = ref(false)
 const listEl = ref(null)
 const taEl = ref(null)
+const panel = ref('')          // '' | 'report' | 'knowledge'
 let controller = null
 
 /* ---------- 历史会话：今天 / 最近 7 天 / 更早 ---------- */
@@ -55,6 +63,9 @@ const open = async c => {
   messages.value = (r.ok ? asList(r.data) : []).map(m => ({
     ...m,
     phase: m.role === 'assistant' ? 'completed' : undefined,
+    flowOpen: false,
+    flowTouched: false,
+    endedAt: 0,
     tools: (m.tools || []).map(t => ({ ...t, preview: t.preview || '', open: false })),
     actions: (m.actions || []).map(a => hydrateAction(a)),
   }))
@@ -82,8 +93,8 @@ const remove = async c => {
 const SUGGESTIONS = [
   { label: '查询我的待办', text: '我现在还有哪些待办没完成？' },
   { label: '分析我的项目进度', text: '分析一下我各个项目当前的状态和进度' },
-  { label: '查看最近的专注记录', text: '我今天和最近几天完成了多少次番茄钟专注？' },
-  { label: '搜索我的学习资料', text: '在我的笔记和文件里搜索学习资料相关内容' },
+  { label: '本周复盘', text: '帮我复盘这一周：任务完成情况、专注时长和计划执行表现，并给出改进建议' },
+  { label: '找回以前的笔记', text: '我以前记过关于番茄钟的笔记吗？' },
 ]
 const useSuggestion = s => { input.value = s.text; send() }
 
@@ -118,11 +129,103 @@ const fmtMs = ms => (!ms ? '' : ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1
 const TOOL_VERB = {
   search_space: '正在跨库搜索', list_todos: '正在查询待办', list_projects: '正在读取项目',
   list_pomodoro: '正在读取专注记录', list_files: '正在读取文件列表',
+  focus_summary: '正在统计专注时长',
+  get_plan_details: '正在读取计划结构', get_plan_progress: '正在计算计划进度',
+  get_phase_tasks: '正在读取阶段任务',
+  get_weekly_report: '正在统计周报数据', find_related_knowledge: '正在检索关联笔记',
   create_project: '正在生成项目提案', create_todo: '正在生成待办提案',
   create_project_with_todos: '正在生成项目与待办提案', update_todo: '正在生成修改提案',
   create_note: '正在生成笔记提案', log_pomodoro: '正在生成专注记录提案',
+  create_learning_plan: '正在生成学习计划提案',
 }
 const verbOf = t => TOOL_VERB[t] || `正在调用 ${t}`
+
+/* ---------- 工具卡一行摘要：只拼真实入参，不猜测 ---------- */
+const argSummary = t => {
+  const a = (t && t.args) || {}
+  const keys = Object.keys(a)
+  if (!keys.length) return ''
+  const one = k => {
+    const v = a[k]
+    if (v === '' || v === null || v === undefined) return ''
+    if (typeof v === 'object') return ''
+    return `${k}=${String(v).slice(0, 28)}`
+  }
+  const parts = keys.map(one).filter(Boolean).slice(0, 3)
+  const hidden = keys.length - parts.length
+  return parts.join(' · ') + (hidden > 0 ? ` · +${hidden}` : '')
+}
+
+/* ---------- 工具结果一行摘要：压平空白并限长，完整内容在展开区 ---------- */
+const briefOf = t => {
+  const s = String(t.preview || '').replace(/\s+/g, ' ').trim()
+  if (!s) return t.ok === false ? '（失败，无返回）' : '（空结果）'
+  return s.length > 120 ? s.slice(0, 120) + '…' : s
+}
+
+/* ---------- 阶段序列：每种状态都来自真实事件 ---------- */
+const LIVE_PHASES = ['thinking', 'tool_running', 'composing']
+const isLive = m => LIVE_PHASES.includes(m && m.phase)
+const msOf = m => {
+  if (!m || !m.startedAt) return 0
+  return (m.endedAt || nowTick.value) - m.startedAt
+}
+
+const stageList = m => {
+  if (!m || m.role !== 'assistant') return []
+  const out = [{ key: 'request', label: '已发出请求', state: 'done' }]
+  const stalled = m.phase === 'failed' || m.phase === 'interrupted'
+
+  if (m.phase === 'thinking') {
+    out.push({ key: 'wait', label: '等待模型响应（首个 token）', state: 'running',
+               note: `${(msOf(m) / 1000).toFixed(1)}s` })
+  }
+  for (const t of m.tools || []) {
+    const state = t.ok === null ? (stalled ? 'stopped' : 'running')
+      : t.pending ? 'waiting' : t.ok ? 'ok' : 'failed'
+    out.push({
+      key: 'tool:' + t.id,
+      label: state === 'running' ? `调用工具 ${t.name}`
+        : state === 'waiting' ? `工具返回 ${t.name} · 待确认`
+        : `工具返回 ${t.name}`,
+      state,
+      note: t.ok === null ? (state === 'stopped' ? '未完成' : '调用中')
+        : state === 'waiting' ? '未写入' : fmtMs(t.ms) || '完成',
+    })
+  }
+  if (m.phase === 'composing') out.push({ key: 'compose', label: '整理结果', state: 'running' })
+  if ((m.actions || []).some(a => a.status === 'pending')) {
+    out.push({ key: 'confirm', label: '等待你确认执行', state: 'waiting' })
+  }
+  if (m.phase === 'streaming') out.push({ key: 'stream', label: '生成回复', state: 'running' })
+  if (m.phase === 'completed') out.push({ key: 'end', label: '已完成', state: 'ok' })
+  if (m.phase === 'failed') out.push({ key: 'end', label: '执行失败', state: 'failed' })
+  if (m.phase === 'interrupted') out.push({ key: 'end', label: '已中断', state: 'stopped' })
+  return out
+}
+
+const flowState = m => {
+  if (m.phase === 'failed') return 'failed'
+  if (m.phase === 'interrupted') return 'stopped'
+  if (m.phase === 'completed') return 'ok'
+  if (isLive(m)) return 'running'
+  return 'idle'
+}
+
+const flowSummary = m => {
+  const tools = (m.tools || []).length
+  const tail = tools ? ` · ${tools} 次工具调用` : ''
+  if (m.phase === 'failed') return '执行过程 · 失败' + tail
+  if (m.phase === 'interrupted') return '执行过程 · 已中断' + tail
+  if (m.phase === 'completed') return `执行过程${tail} · ${fmtMs(m.ms || msOf(m))}`
+  if (m.phase === 'thinking') return `执行过程 · 等待模型响应 ${(msOf(m) / 1000).toFixed(1)}s`
+  if (m.phase === 'tool_running') return `执行过程 · 调用工具${tail}`
+  if (m.phase === 'composing') return '执行过程 · 整理结果'
+  if (m.phase === 'streaming') return `执行过程${tail}`
+  return '执行过程'
+}
+
+const toggleFlow = m => { m.flowOpen = !m.flowOpen; m.flowTouched = true }
 
 /* ---------- 轻量 Markdown：先转义再处理常见块级/行内语法，不引入第三方库 ---------- */
 const escapeHtml = s => String(s).replace(/[&<>"']/g,
@@ -158,8 +261,10 @@ const ensureTicker = () => {
   if (ticker) return
   ticker = setInterval(() => {
     nowTick.value = Date.now()
+    // 只要还有"正在跑的一轮"或"待确认的动作"，计时器就要继续走
+    const anyLive = sending.value || messages.value.some(m => isLive(m))
     const anyPending = messages.value.some(m => (m.actions || []).some(a => a.status === 'pending'))
-    if (!anyPending) { clearInterval(ticker); ticker = null }
+    if (!anyLive && !anyPending) { clearInterval(ticker); ticker = null }
   }, 1000)
 }
 const hydrateAction = a => {
@@ -223,8 +328,13 @@ const send = async () => {
   input.value = ''
   autosize()
   messages.value.push({ role: 'user', content: text })
-  const reply = { role: 'assistant', content: '', tools: [], actions: [], phase: 'thinking', startedAt: Date.now() }
+  const reply = {
+    role: 'assistant', content: '', tools: [], actions: [],
+    phase: 'thinking', startedAt: Date.now(), endedAt: 0,
+    flowOpen: true, flowTouched: false,
+  }
   messages.value.push(reply)
+  ensureTicker()
   await scroll(true)
   try {
     controller = new AbortController()
@@ -265,7 +375,10 @@ const send = async () => {
             await scroll()
           } else if (evt.type === 'tool_result') {
             const item = reply.tools.find(t => t.id === evt.id)
-            if (item) { item.ok = evt.ok; item.ms = evt.duration_ms || 0; item.preview = evt.preview || '' }
+            if (item) {
+              item.ok = evt.ok; item.ms = evt.duration_ms || 0
+              item.preview = evt.preview || ''; item.pending = !!evt.pending
+            }
             if (reply.tools.length && reply.tools.every(t => t.ok !== null)) reply.phase = 'composing'
             await scroll()
           } else if (evt.type === 'action_required' || evt.type === 'action_confirmation_required') {
@@ -313,6 +426,9 @@ const send = async () => {
   } finally {
     controller = null
     sending.value = false
+    reply.endedAt = reply.endedAt || Date.now()
+    // 本轮结束：用户没手动展开过就自动收起阶段序列，避免长会话里堆一屏过程
+    if (!reply.flowTouched) reply.flowOpen = false
     await loadConvs()
     // 生成完成后仍应停在最新内容处；focus 用 preventScroll 避免浏览器跳滚
     userScrolledUp = false
@@ -369,6 +485,12 @@ onBeforeUnmount(() => {
         <div class="chat-bar">
           <button type="button" class="g-btn--sm drawer-btn" @click="drawer = !drawer">历史</button>
           <span class="chat-title">{{ current ? (current.title || '未命名') : 'AI 对话' }}</span>
+          <div class="chat-bar-ops">
+            <button type="button" class="bar-btn" :class="{ on: panel === 'report' }"
+                    @click="panel = panel === 'report' ? '' : 'report'">周报</button>
+            <button type="button" class="bar-btn" :class="{ on: panel === 'knowledge' }"
+                    @click="panel = panel === 'knowledge' ? '' : 'knowledge'">知识关联</button>
+          </div>
         </div>
 
         <div ref="listEl" class="chat-scroll ai-msgs" @scroll.passive="onListScroll">
@@ -385,37 +507,52 @@ onBeforeUnmount(() => {
 
             <div v-for="(m, i) in messages" :key="i" class="ai-msg" :class="m.role">
               <div class="ai-body">
-                <!-- 工具状态卡 -->
+                <!-- 执行过程：阶段序列（只呈现真实状态，可折叠） -->
+                <div v-if="m.role === 'assistant'" class="ai-flow" :class="flowState(m)">
+                  <button type="button" class="flow-head" @click="toggleFlow(m)">
+                    <span class="flow-dot" aria-hidden="true"></span>
+                    <span class="flow-text">{{ flowSummary(m) }}</span>
+                    <span class="flow-caret" :class="{ open: m.flowOpen }" aria-hidden="true">›</span>
+                  </button>
+                  <ol v-if="m.flowOpen" class="flow-list">
+                    <li v-for="s in stageList(m)" :key="s.key" :class="s.state">
+                      <span class="flow-pip" aria-hidden="true"></span>
+                      <span class="flow-label">{{ s.label }}</span>
+                      <span v-if="s.note" class="flow-note">{{ s.note }}</span>
+                    </li>
+                  </ol>
+                </div>
+
+                <!-- 工具状态卡：名称 + 一行摘要，展开看参数与结果 -->
                 <ul v-if="m.tools && m.tools.length" class="ai-trace">
                   <li v-for="t in m.tools" :key="t.id"
-                      :class="t.ok === null ? 'running' : t.ok ? 'ok' : 'failed'">
+                      :class="t.ok === null ? 'running' : t.pending ? 'waiting' : t.ok ? 'ok' : 'failed'">
                     <button type="button" class="trace-head" @click="t.open = !t.open">
                       <span class="trace-spin" aria-hidden="true"></span>
                       <span class="trace-name">{{ t.name }}</span>
                       <span class="trace-state">
-                        {{ t.ok === null ? verbOf(t.name) : t.ok ? '完成' : (t.aborted ? '已中断' : '失败') }}
+                        {{ t.ok === null ? verbOf(t.name)
+                           : t.pending ? '待确认（未写入）'
+                           : t.ok ? '完成' : (t.aborted ? '已中断' : '失败') }}
                         <template v-if="t.ok !== null && t.ms"> · {{ fmtMs(t.ms) }}</template>
                       </span>
                       <span class="trace-caret" :class="{ open: t.open }" aria-hidden="true">›</span>
                     </button>
-                    <div v-if="t.open" class="trace-detail">
-                      <p v-if="t.args && Object.keys(t.args).length"><em>参数</em>{{ JSON.stringify(t.args) }}</p>
+                    <p v-if="!t.open" class="trace-brief">
+                      <span class="brief-k">{{ t.ok === null ? '参数' : '结果' }}</span>
+                      <span class="brief-v">{{ t.ok === null ? (argSummary(t) || '（无参数）') : briefOf(t) }}</span>
+                    </p>
+                    <div v-else class="trace-detail">
+                      <p><em>参数</em>{{ t.args && Object.keys(t.args).length ? JSON.stringify(t.args) : '（无）' }}</p>
                       <p v-if="t.preview"><em>结果</em>{{ t.preview }}</p>
-                      <p v-if="!t.preview && t.ok === null" class="dim">执行中…</p>
+                      <p v-else-if="t.ok === null" class="dim">执行中…</p>
+                      <p v-else class="dim">（无返回内容）</p>
+                      <p v-if="t.ok !== null" class="dim trace-cut">
+                        结果摘要由服务端截断（前 160 字符），完整返回见审计表 ai_tool_calls。
+                      </p>
                     </div>
                   </li>
                 </ul>
-
-                <!-- 状态一：正在思考 -->
-                <div v-if="m.phase === 'thinking'" class="ai-status">
-                  <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
-                  <span>正在思考</span>
-                </div>
-                <!-- 状态三：正在整理结果 -->
-                <div v-else-if="m.phase === 'composing'" class="ai-status">
-                  <span class="dots soft" aria-hidden="true"><i></i><i></i><i></i></span>
-                  <span>已获取数据，正在整理结果……</span>
-                </div>
 
                 <div v-if="m.content" class="bubble" :class="m.role === 'user' ? 'user-bubble' : 'ai-bubble'"
                      :data-streaming="m.phase === 'streaming' ? '1' : undefined"
@@ -482,6 +619,10 @@ onBeforeUnmount(() => {
           </form>
           <p class="composer-hint">Enter 发送 · Shift + Enter 换行</p>
         </div>
+
+        <!-- 周报 / 知识关联抽屉（不改 SpaceShell 的导航结构） -->
+        <WeeklyReportPanel v-if="panel === 'report'" @close="panel = ''" />
+        <KnowledgeLinks v-if="panel === 'knowledge'" @close="panel = ''" />
       </section>
     </div>
     <p v-if="note" class="page-note">{{ note }}</p>
@@ -553,14 +694,24 @@ onBeforeUnmount(() => {
 
 /* ---------- 对话主体 ---------- */
 .chat-panel {
+  position: relative;
   min-height: 0; display: flex; flex-direction: column;
   background: var(--ai-card); border: 1px solid var(--ai-border);
   border-radius: var(--ai-r-lg); overflow: hidden;
 }
 .chat-bar {
-  display: none; align-items: center; gap: 10px;
-  padding: 8px 12px; border-bottom: 1px solid var(--ai-border);
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 14px; border-bottom: 1px solid var(--ai-border);
 }
+.drawer-btn { display: none; }
+.chat-bar-ops { margin-left: auto; display: flex; gap: 6px; }
+.bar-btn {
+  padding: 4px 11px; border: 1px solid var(--ai-border); border-radius: 999px;
+  background: #fff; color: var(--ai-muted); font-size: 11.5px; cursor: pointer;
+  transition: border-color .15s, color .15s, background .15s;
+}
+.bar-btn:hover { border-color: var(--ai-accent); color: var(--ai-accent); }
+.bar-btn.on { border-color: var(--ai-accent); color: var(--ai-accent); background: var(--ai-accent-soft); }
 .chat-title { font-size: 12.5px; color: var(--ai-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 26px 0 16px; }
 .chat-thread {
@@ -618,24 +769,51 @@ onBeforeUnmount(() => {
 }
 .ai-bubble :deep(pre code) { padding: 0; background: none; }
 
-/* 工作状态：思考 / 整理 */
-.ai-status {
-  display: inline-flex; align-items: center; gap: 8px;
-  font-size: 12.5px; color: var(--ai-muted);
+/* 执行过程：阶段序列（折叠时只占一行） */
+.ai-flow {
+  width: fit-content; max-width: 100%;
+  border: 1px solid var(--ai-border); border-radius: var(--ai-r-sm);
+  background: #FAFBFC; overflow: hidden;
 }
-.dots { display: inline-flex; gap: 4px; }
-.dots i {
-  width: 6px; height: 6px; border-radius: 50%; background: var(--ai-accent);
-  animation: dot-bounce 1.2s ease-in-out infinite;
+.flow-head {
+  display: inline-flex; align-items: center; gap: 7px; width: 100%;
+  padding: 5px 10px; border: 0; background: none; cursor: pointer;
+  font-size: 11.5px; color: var(--ai-muted); text-align: left;
 }
-.dots i:nth-child(2) { animation-delay: .15s; }
-.dots i:nth-child(3) { animation-delay: .3s; }
-.dots.soft i { background: var(--ai-muted); animation-name: dot-fade; }
-@keyframes dot-bounce {
-  0%, 60%, 100% { transform: translateY(0); opacity: .45; }
-  30% { transform: translateY(-4px); opacity: 1; }
+.flow-text { color: var(--ai-text); }
+.flow-dot {
+  width: 7px; height: 7px; border-radius: 50%; flex: none;
+  background: var(--ai-muted);
 }
-@keyframes dot-fade { 0%, 100% { opacity: .3 } 50% { opacity: .9 } }
+.ai-flow.running .flow-dot { background: var(--ai-accent); animation: dot-pulse 1.1s ease-in-out infinite; }
+.ai-flow.ok .flow-dot { background: var(--ai-ok); }
+.ai-flow.failed .flow-dot { background: var(--ai-danger); }
+.ai-flow.stopped .flow-dot { background: var(--ai-warn); }
+@keyframes dot-pulse { 0%, 100% { opacity: .35; transform: scale(.85) } 50% { opacity: 1; transform: scale(1) } }
+.flow-caret { margin-left: auto; transition: transform .15s; }
+.flow-caret.open { transform: rotate(90deg); }
+.flow-list {
+  list-style: none; margin: 0; padding: 2px 10px 8px 10px;
+  display: flex; flex-direction: column; gap: 4px;
+  border-top: 1px dashed var(--ai-border);
+}
+.flow-list li {
+  display: flex; align-items: center; gap: 7px;
+  font-size: 11px; color: var(--ai-muted);
+}
+.flow-pip {
+  width: 5px; height: 5px; border-radius: 50%; flex: none;
+  background: var(--ai-border); box-shadow: 0 0 0 2px #fff;
+}
+.flow-list li.done .flow-pip { background: var(--ai-muted); }
+.flow-list li.ok .flow-pip { background: var(--ai-ok); }
+.flow-list li.running .flow-pip { background: var(--ai-accent); animation: dot-pulse 1.1s ease-in-out infinite; }
+.flow-list li.waiting .flow-pip { background: var(--ai-warn); }
+.flow-list li.failed .flow-pip { background: var(--ai-danger); }
+.flow-list li.stopped .flow-pip { background: var(--ai-warn); }
+.flow-list li.ok .flow-label,
+.flow-list li.running .flow-label { color: var(--ai-text); }
+.flow-note { color: var(--ai-muted); font-size: 10.5px; }
 
 /* 工具状态卡：紧凑、可展开 */
 .ai-trace { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
@@ -646,6 +824,7 @@ onBeforeUnmount(() => {
 }
 .ai-trace li.failed { border-color: #F1C7C8; background: #FFF7F7; }
 .ai-trace li.running { border-color: color-mix(in srgb, var(--ai-accent) 45%, var(--ai-border)); }
+.ai-trace li.waiting { border-color: color-mix(in srgb, var(--ai-warn) 45%, var(--ai-border)); background: #FFFBF2; }
 .trace-head {
   display: inline-flex; align-items: center; gap: 7px; width: 100%;
   padding: 5px 10px; border: 0; background: none; cursor: pointer;
@@ -662,13 +841,25 @@ onBeforeUnmount(() => {
 .trace-name { color: var(--ai-text); font-weight: 500; font-family: ui-monospace, Menlo, monospace; }
 .trace-state { color: var(--ai-muted); }
 .ai-trace li.running .trace-state { color: var(--ai-accent); }
+.ai-trace li.waiting .trace-state { color: var(--ai-warn); }
+.ai-trace li.waiting .trace-spin { border-color: var(--ai-warn); box-shadow: inset 0 0 0 2px #fff; }
 .ai-trace li.failed .trace-state { color: var(--ai-danger); }
 .trace-caret { margin-left: auto; transition: transform .15s; color: var(--ai-muted); }
 .trace-caret.open { transform: rotate(90deg); }
-.trace-detail { padding: 2px 10px 8px 27px; font-size: 11px; line-height: 1.6; word-break: break-all; }
+.trace-detail { padding: 2px 10px 8px 27px; font-size: 11px; line-height: 1.6; word-break: break-word; overflow-wrap: anywhere; max-height: 220px; overflow-y: auto; }
 .trace-detail p { margin: 2px 0; }
 .trace-detail em { font-style: normal; color: var(--ai-muted); margin-right: 6px; }
 .trace-detail .dim { color: var(--ai-muted); }
+.trace-cut { opacity: .8; }
+.trace-brief {
+  display: flex; gap: 6px; margin: 0; padding: 0 10px 6px 27px;
+  font-size: 11px; color: var(--ai-muted); line-height: 1.5;
+}
+.brief-k { flex: none; opacity: .8; }
+.brief-v {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--ai-text); opacity: .78;
+}
 
 .ai-notice {
   padding: 7px 10px; border-left: 2px solid var(--ai-border);
@@ -755,6 +946,7 @@ onBeforeUnmount(() => {
     background: rgba(16, 24, 40, .32);
   }
   .chat-bar { display: flex; }
+  .drawer-btn { display: inline-flex; }
   .chat-thread { padding: 4px 14px 8px; }
   .composer-wrap { padding: 10px 12px 8px; }
   .chat-welcome { margin-top: 8vh; }
@@ -767,7 +959,8 @@ onBeforeUnmount(() => {
 
 /* 动效克制：尊重系统减弱动效偏好 */
 @media (prefers-reduced-motion: reduce) {
-  .dots i, .ai-bubble[data-streaming="1"]::after, .ai-trace li.running .trace-spin { animation: none; }
+  .ai-bubble[data-streaming="1"]::after, .ai-trace li.running .trace-spin,
+  .flow-dot, .flow-list li.running .flow-pip { animation: none; }
   .conv-panel { transition: none; }
 }
 </style>

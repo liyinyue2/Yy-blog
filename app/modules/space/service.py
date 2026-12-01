@@ -100,24 +100,47 @@ _POMO_SELECT = """SELECT s.id, s.label, s.minutes, s.completed, s.started_at,
                   LEFT JOIN projects p ON p.id = s.project_id"""
 
 
-def list_pomodoro(limit: int = 20, offset: int = 0, project_id: int = -1) -> dict:
-    """project_id=-1 全部；>0 只看某项目的专注；0 只看未归入项目的专注。"""
+def list_pomodoro(limit: int = 20, offset: int = 0, project_id: int = -1,
+                  after_id: int = 0) -> dict:
+    """project_id=-1 全部；>0 只看某项目的专注；0 只看未归入项目的专注。
+
+    after_id>0 时用 s.id < after_id 游标翻页；本表本来就按 id DESC 排序，
+    因此游标模式与 offset 模式的顺序一致。
+    """
     limit = max(1, min(int(limit), 100))
     offset = max(0, int(offset))
+    cursor = max(0, int(after_id or 0))
     conn = db.conn()
     where, params = "", []
     if project_id >= 0:
         where = " WHERE s.project_id = ?"
         params.append(int(project_id))
-    rows = [dict(r) for r in conn.execute(
-        _POMO_SELECT + where + " ORDER BY s.id DESC LIMIT ? OFFSET ?",
-        params + [limit, offset])]
     total = conn.execute(
         "SELECT COUNT(*) n FROM pomodoro_sessions s" + where, params).fetchone()["n"]
+    if cursor:
+        cwhere = where + (" AND " if where else " WHERE ") + "s.id < ?"
+        cparams = params + [cursor]
+        rows = [dict(r) for r in conn.execute(
+            _POMO_SELECT + cwhere + " ORDER BY s.id DESC LIMIT ?", cparams + [limit + 1])]
+        has_more = len(rows) > limit
+        rows = rows[:limit]
+        remaining = conn.execute(
+            "SELECT COUNT(*) n FROM pomodoro_sessions s" + cwhere, cparams).fetchone()["n"]
+        eff_offset = total - remaining
+    else:
+        rows = [dict(r) for r in conn.execute(
+            _POMO_SELECT + where + " ORDER BY s.id DESC LIMIT ? OFFSET ?",
+            params + [limit, offset])]
+        has_more = offset + len(rows) < total
+        eff_offset = offset
     today = conn.execute(
         "SELECT COUNT(*) n FROM pomodoro_sessions WHERE completed=1 AND started_at LIKE ?",
         (conn.execute("SELECT date('now','localtime') d").fetchone()["d"] + "%",)).fetchone()["n"]
-    return {"items": rows, "total": total, "today": today}
+    return {"items": rows, "total": total, "today": today, "limit": limit,
+            "offset": eff_offset, "has_more": has_more,
+            "next_offset": (eff_offset + len(rows)) if has_more else None,
+            "next_cursor": (rows[-1]["id"] if has_more and rows else None),
+            "after_id": cursor}
 
 
 def focus_summary(days: int = 7) -> dict:
