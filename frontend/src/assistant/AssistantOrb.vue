@@ -49,11 +49,11 @@ const target = {
 const cur = { ...target }
 
 const STATUS_PRESET = {
-  idle:      { energy: 0.34, spin: 0.30, plasma: 0.30, glow: 0.28, particleIn: 0.00, alert: 0 },
-  listening: { energy: 0.55, spin: 0.55, plasma: 0.45, glow: 0.36, particleIn: 0.10, alert: 0 },
-  thinking:  { energy: 0.72, spin: 1.45, plasma: 1.35, glow: 0.44, particleIn: 0.55, alert: 0 },
-  speaking:  { energy: 0.88, spin: 0.85, plasma: 1.00, glow: 0.50, particleIn: 0.22, alert: 0 },
-  success:   { energy: 1.00, spin: 0.40, plasma: 0.50, glow: 0.60, particleIn: 0.00, alert: 0 },
+  idle:      { energy: 0.34, spin: 0.30, plasma: 0.30, glow: 0.24, particleIn: 0.00, alert: 0 },
+  listening: { energy: 0.55, spin: 0.55, plasma: 0.45, glow: 0.30, particleIn: 0.10, alert: 0 },
+  thinking:  { energy: 0.72, spin: 1.45, plasma: 1.35, glow: 0.38, particleIn: 0.55, alert: 0 },
+  speaking:  { energy: 0.88, spin: 0.85, plasma: 1.00, glow: 0.44, particleIn: 0.22, alert: 0 },
+  success:   { energy: 1.00, spin: 0.40, plasma: 0.50, glow: 0.52, particleIn: 0.00, alert: 0 },
   error:     { energy: 0.60, spin: 1.80, plasma: 1.60, glow: 0.40, particleIn: 0.35, alert: 1 },
 }
 
@@ -144,14 +144,14 @@ void main() {
   float fres = pow(1.0 - clamp(dot(n, normalize(vViewDir)), 0.0, 1.0), 2.6);
 
   // 基色从深海蓝起，只有高光才发青白——否则叠加层一上去整颗球就糊成白团
-  vec3 col = mix(uDeep, uBlue, plasma);
+  vec3 col = mix(uDeep, uBlue, plasma * 1.15);
   col = mix(col, uCyan, pow(plasma, 3.0) * 0.85);
   col += uViolet * pow(fres, 2.5) * 0.45;
   col += uIce * pow(fres, 2.6) * 0.72;
   col += uCyan * scan * 0.22;
 
   // 能量与脉冲（幅度收窄，避免过曝）
-  float e = 0.80 + uEnergy * 0.48 + uPulse * 0.58;
+  float e = 0.86 + uEnergy * 0.40 + uPulse * 0.50;
   col *= e;
 
   // 错误态：向红偏移并轻微去饱和
@@ -218,13 +218,14 @@ void main() {
 
 /* ---------------- 构建场景 ---------------- */
 
+// 淡蓝主调：暗部也保持中等明度的蓝，避免整颗球发黑
 const COLOR = {
-  deep: 0x0a1f52,
-  cyan: 0x4dffe0,
-  ice: 0x9ceeff,
-  blue: 0x2e7bff,
-  violet: 0x8b5cf6,
-  danger: 0xff4d6d,
+  deep: 0x3f86dd,
+  cyan: 0x8ef2ff,
+  ice: 0xd8f4ff,
+  blue: 0x63b0ff,
+  violet: 0xa9b8ff,
+  danger: 0xff6b83,
 }
 
 let coreMat = null
@@ -562,7 +563,7 @@ onBeforeUnmount(() => {
   border-radius: 50%;
   /* WebGL 不可用时的 CSS 降级：分层径向渐变 + 缓慢呼吸，不使用 Emoji 或图片 */
   background:
-    radial-gradient(circle at 50% 50%, rgba(156, 238, 255, .95) 0%, rgba(46, 123, 255, .55) 38%, rgba(139, 92, 246, .18) 62%, transparent 72%);
+    radial-gradient(circle at 50% 50%, rgba(216, 244, 255, .97) 0%, rgba(99, 176, 255, .62) 38%, rgba(169, 184, 255, .22) 62%, transparent 72%);
   animation: fallbackPulse 5.5s ease-in-out infinite;
 }
 .orb.failed { animation-duration: 6.5s; }
