@@ -7,6 +7,7 @@ import { ref, computed, onMounted } from 'vue'
 import { api, asList, errOf } from '../../api/client'
 import { PROJECT_STATUS } from '../../constants'
 import DataState from '../../components/ui/DataState.vue'
+import PlanDetailDrawer from './PlanDetailDrawer.vue'
 import { confirmAsk } from '../../composables/useConfirm'
 
 const rows = ref([])
@@ -14,11 +15,14 @@ const state = ref('loading')
 const query = ref('')
 const note = ref('')
 
+const planIds = ref(new Set())
 const load = async () => {
   const r = await api('/api/admin/projects')
   if (!r.ok) { state.value = 'error'; return }
   rows.value = asList(r.data)
   state.value = 'ok'
+  const plans = await api('/api/space/plans')
+  if (plans.ok) planIds.value = new Set(asList(plans.data).map(p => p.id))
 }
 const shown = computed(() => {
   const q = query.value.trim().toLowerCase()
@@ -67,6 +71,10 @@ const remove = async p => {
   if (editing.value === p.id) close()
   load()
 }
+
+/* ---------- 计划详情 ---------- */
+const planFor = ref(0)
+const openPlan = p => { planFor.value = p.id }
 
 /* ---------- 开发日志 ---------- */
 const logsFor = ref(null)
@@ -119,6 +127,7 @@ onMounted(load)
             <div class="bar" :style="{ width: p.progress + '%' }" :aria-label="'进度 ' + p.progress + '%'"></div>
           </div>
           <div class="row-ops">
+            <button v-if="planIds.has(p.id)" type="button" class="g-btn--sm" @click="openPlan(p)">计划</button>
             <button type="button" class="g-btn--sm" @click="startEdit(p)">编辑</button>
             <button type="button" class="g-btn--sm" @click="openLogs(p)">日志</button>
             <button type="button" class="danger g-btn--sm" @click="remove(p)">删除</button>
@@ -161,6 +170,8 @@ onMounted(load)
         </form>
       </div>
     </transition>
+
+    <PlanDetailDrawer v-if="planFor" :project-id="planFor" @close="planFor = 0" />
 
     <!-- 开发日志 -->
     <transition name="drawer">

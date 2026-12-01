@@ -1,0 +1,132 @@
+/* ============================================================
+   AI 中心专用视觉层（仅作用于 /space/ai/*）
+   Minimal Modern SaaS + Subtle Glass：中性色、克制留白、轻层次。
+   其他业务模块仍沿用原 space.css / tokens.css，不受影响。
+   ============================================================ */
+
+.ai-scope {
+  --ai-bg: #F7F8FA;
+  --ai-card: #FFFFFF;
+  --ai-text: #20242C;
+  --ai-muted: #8A9099;
+  --ai-border: #E8EAF0;
+  --ai-accent: #4778E8;
+  --ai-accent-soft: rgba(71, 120, 232, .08);
+  --ai-danger: #D9534F;
+  --ai-ok: #16A36A;
+  --ai-warn: #D99A35;
+  --ai-r-sm: 8px;
+  --ai-r-md: 12px;
+  --ai-r-lg: 16px;
+  --ai-shadow: 0 1px 2px rgba(16, 24, 40, .04);
+
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  grid-template-areas: "icons main";
+  background: var(--ai-bg);
+  color: var(--ai-text);
+}
+/* 关掉全局环境光斑：AI 中心不用渐变 */
+.ai-scope::before { display: none; }
+
+.ai-scope .space-icons {
+  background: var(--ai-card);
+  backdrop-filter: none; -webkit-backdrop-filter: none;
+  box-shadow: inset -1px 0 0 var(--ai-border);
+}
+.ai-scope .icon-brand {
+  background: var(--ai-accent); color: #fff;
+  box-shadow: none; border-radius: var(--ai-r-sm);
+}
+.ai-scope .icon-btn.on,
+.ai-scope .icon-btn:hover { background: var(--ai-bg); }
+.ai-scope .icon-foot a:hover,
+.ai-scope .icon-foot button:hover { background: var(--ai-bg); }
+
+.ai-scope .space-top {
+  background: var(--ai-card);
+  backdrop-filter: none; -webkit-backdrop-filter: none;
+  box-shadow: inset 0 -1px 0 var(--ai-border);
+  padding: 12px 28px;
+}
+
+/* AI 中心顶部标签（替代原二级竖栏） */
+.ai-tabs {
+  display: flex; align-items: center; gap: 22px;
+  height: 48px; padding: 0 28px;
+  background: var(--ai-card);
+  border-bottom: 1px solid var(--ai-border);
+  overflow-x: auto; scrollbar-width: none;
+}
+.ai-tabs::-webkit-scrollbar { display: none; }
+.ai-tab {
+  position: relative; flex: none; height: 48px;
+  display: inline-flex; align-items: center;
+  font-size: 13px; color: var(--ai-muted);
+  text-decoration: none; transition: color .15s;
+}
+.ai-tab:hover { color: var(--ai-text); }
+.ai-tab.on { color: var(--ai-text); font-weight: 600; }
+.ai-tab.on::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: -1px;
+  height: 2px; border-radius: 2px; background: var(--ai-accent);
+}
+
+/* 页面容器：由各页面自己控制内边距与最大宽度 */
+.ai-scope .space-body { padding: 0; }
+
+/* 卡片：纯白 + 细边框 + 极轻阴影，不用玻璃叠加 */
+.ai-scope .card {
+  background: var(--ai-card);
+  border: 1px solid var(--ai-border);
+  border-radius: var(--ai-r-lg);
+  box-shadow: var(--ai-shadow);
+  backdrop-filter: none; -webkit-backdrop-filter: none;
+}
+.ai-scope .hint { color: var(--ai-muted); }
+
+/* 控件统一：8px 小圆角、1px 边框、无悬浮光晕 */
+.ai-scope input,
+.ai-scope select,
+.ai-scope textarea {
+  border-color: var(--ai-border);
+  background: #fff;
+  color: var(--ai-text);
+  border-radius: var(--ai-r-sm);
+  box-shadow: none;
+  font-size: 13px;
+}
+.ai-scope input:focus,
+.ai-scope select:focus,
+.ai-scope textarea:focus {
+  border-color: var(--ai-accent);
+  box-shadow: 0 0 0 3px var(--ai-accent-soft);
+}
+.ai-scope .g-btn--sm {
+  border: 1px solid var(--ai-border);
+  border-radius: var(--ai-r-sm);
+  background: #fff;
+  box-shadow: none;
+  color: var(--ai-text);
+  font-size: 12.5px;
+  padding: 7px 14px;
+  transition: background .15s, border-color .15s, color .15s;
+}
+.ai-scope .g-btn--sm:hover { background: var(--ai-bg); border-color: #D8DCE5; transform: none; }
+.ai-scope .g-btn--sm:active { background: #EFF1F5; transform: none; }
+.ai-scope .g-btn--sm.g-btn--primary {
+  background: var(--ai-accent); border-color: var(--ai-accent); color: #fff;
+}
+.ai-scope .g-btn--sm.g-btn--primary:hover { background: #3A69D2; border-color: #3A69D2; }
+.ai-scope .g-btn--sm:disabled { opacity: .55; cursor: not-allowed; }
+
+@media (max-width: 760px) {
+  .ai-scope { grid-template-columns: 60px minmax(0, 1fr); }
+  .ai-tabs { padding: 0 16px; gap: 18px; }
+  .ai-scope .space-top { padding: 10px 16px; }
+}
+
+/* 顶栏旧组件（时钟 + 全局搜索）与 AI 中心无关，隐藏以聚焦对话/配置 */
+.ai-scope .space-top { display: none; }
+.ai-tabs { border-bottom: 1px solid var(--ai-border); }
+.ai-scope .space-body { border-top: 1px solid var(--ai-border); }

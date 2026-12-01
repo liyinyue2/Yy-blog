@@ -19,6 +19,7 @@ from app.core.ratelimit import client_ip
 from app.core.sanitize import sanitize_html
 from app.core.security import require_admin
 from app.modules.blog.templates import NAV_HTML
+from app.modules.projects import service as project_service
 from app.modules.projects.models import ProjectBody, ProjectLogBody
 
 router = APIRouter(tags=["projects"])
@@ -116,29 +117,22 @@ def public_project_detail(slug: str):
 
 @router.get("/api/admin/projects")
 def admin_projects(user: dict = Depends(require_admin)):
-    rows = db.conn().execute(
-        f"SELECT {_PROJECT_COLS} FROM projects ORDER BY sort ASC, id DESC").fetchall()
-    return [_row_out(r) for r in rows]
+    return project_service.list_projects()
 
 
 @router.post("/api/admin/projects")
 def admin_create_project(body: ProjectBody, request: Request,
                          user: dict = Depends(require_admin)):
-    conn = db.conn()
-    slug = _resolve_slug(body, conn, None)
-    cur = conn.execute(
-        """INSERT INTO projects
-           (slug, name, summary, description, tech_stack, status, repo_url, demo_url,
-            progress, sort, visibility, updated_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,datetime('now','localtime'))""",
-        (slug, body.name.strip()[:120], body.summary.strip()[:500],
-         sanitize_html(body.description), _clean_tech(body.tech_stack), body.status,
-         _check_url(body.repo_url, "仓库链接"), _check_url(body.demo_url, "演示链接"),
-         body.progress, body.sort, body.visibility))
-    conn.commit()
-    audit_log("project-create", f"{slug} (id={cur.lastrowid})",
-              client_ip(request), user=user["username"])
-    return {"ok": True, "id": cur.lastrowid, "slug": slug}
+    try:
+        result = project_service.create_project(
+            name=body.name, slug=body.slug, summary=body.summary,
+            description=body.description, tech_stack=body.tech_stack,
+            status=body.status, repo_url=body.repo_url, demo_url=body.demo_url,
+            progress=body.progress, sort=body.sort, visibility=body.visibility,
+            uniquify_slug=False, user=user, ip=client_ip(request), source="http")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"ok": True, "id": result["id"], "slug": result["slug"]}
 
 
 @router.put("/api/admin/projects/{pid}")

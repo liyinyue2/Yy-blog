@@ -195,11 +195,12 @@ export function createGlass(el, opts = {}) {
   }
   // 官方行为：radius 同时决定 CSS 圆角与贴图形状（方形元素配圆形贴图会折射错乱）
   el.style.borderRadius = Math.min(o.radius, 999) + 'px'
-  const state = { el, o, ro: null, blobUrl: null, destroyed: false }
+  const state = { el, o, ro: null, blobUrl: null, destroyed: false, filterEl: null }
   ensureSvgHost()
 
   const applyFallback = () => {
     if (state.destroyed) return
+    if (state.filterEl) { state.filterEl.remove(); state.filterEl = null }
     el.style.backdropFilter = 'blur(18px) saturate(1.6)'
     el.style.webkitBackdropFilter = el.style.backdropFilter
     el.dataset.refract = 'false'
@@ -227,10 +228,14 @@ export function createGlass(el, opts = {}) {
           if (state.blobUrl) URL.revokeObjectURL(state.blobUrl)
           state.blobUrl = mapUrl
           const id = `lg-${++seq}-${w}x${h}-${Date.now().toString(36)}`
+          // 先移除上一轮的 filter 节点：否则每次 resize 都会在 <defs> 里堆积一个，
+          // 长时间拖拽窗口会累积数十个（审计报告 §7-R3）
+          if (state.filterEl) { state.filterEl.remove(); state.filterEl = null }
           svgHost.insertAdjacentHTML('beforeend', buildFilterSvg({
             id, mapUrl, width: w, height: h,
             scale: o.scale, aberration: o.aberration, frost: o.frost,
           }))
+          state.filterEl = svgHost.lastElementChild
           // iOS 质感链：纯折射 + 轻饱和提亮，无模糊无叠加
           const chain = `url(#${id}) saturate(1.8) brightness(1.03)`
           el.style.backdropFilter = chain
@@ -261,6 +266,11 @@ export function createGlass(el, opts = {}) {
       state.destroyed = true
       state.ro?.disconnect()
       if (state.blobUrl) URL.revokeObjectURL(state.blobUrl)
+      if (state.filterEl) { state.filterEl.remove(); state.filterEl = null }
+      // 复位内联样式，避免卸载后仍指向已删除的 filter id（看起来像"玻璃碎了"）
+      el.style.backdropFilter = ''
+      el.style.webkitBackdropFilter = ''
+      delete el.dataset.refract
       registry.delete(el)
     },
   }

@@ -49,6 +49,7 @@ const routes = [
 
       // AI 中心
       { path: 'ai/chat', name: 'space-ai-chat', component: () => import('./space/SpaceAiChat.vue') },
+      { path: 'ai/config', name: 'space-ai-config', component: SiteManager, props: { panel: 'ai-config' } },
       { path: 'ai/agents', ...plan('智能体', 'S4', ['AI 对话底座'], ['角色设定与工具调用']) },
       { path: 'ai/flows', ...plan('工作流', 'S4', ['AI 对话底座'], ['多步编排与定时触发']) },
 

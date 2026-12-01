@@ -7,6 +7,7 @@ from app.core.database import db
 from app.core.ratelimit import client_ip
 from app.core.sanitize import sanitize_html
 from app.core.security import require_admin
+from app.modules.workspace import service as workspace_service
 
 router = APIRouter(prefix="/api/workspace", tags=["workspace"])
 
@@ -25,6 +26,7 @@ class TodoBody(BaseModel):
     done: bool = False
     due: str = Field(default="", max_length=10)          # YYYY-MM-DD 或空
     priority: int = Field(default=0, ge=0, le=2)          # 0 普通 / 1 重要 / 2 紧急
+    project_id: int = Field(default=0, ge=0)              # 0 = 未归入项目
 
 
 class BookmarkBody(BaseModel):
@@ -67,27 +69,14 @@ def _paginate(limit: int, offset: int) -> tuple[int, int]:
 # ---------- 笔记 ----------
 @router.get("/notes")
 def list_notes(limit: int = 20, offset: int = 0, user: dict = Depends(require_admin)):
-    limit, offset = _paginate(limit, offset)
-    conn = db.conn()
-    rows = [dict(r) for r in conn.execute(
-        "SELECT id, title, content, created_at, updated_at FROM workspace.notes ORDER BY id DESC LIMIT ? OFFSET ?",
-        (limit, offset))]
-    total = conn.execute("SELECT COUNT(*) n FROM workspace.notes").fetchone()["n"]
-    return {"items": rows, "total": total, "limit": limit, "offset": offset}
+    return workspace_service.list_notes(limit, offset)
 
 
 @router.post("/notes")
 def create_note(body: NoteBody, request: Request, user: dict = Depends(require_admin)):
-    conn = db.conn()
-    now = _now()
-    title = body.title.strip()[:200]
-    content = sanitize_html(body.content)   # 富文本白名单清洗
-    cur = conn.execute(
-        "INSERT INTO workspace.notes (title, content, created_at, updated_at) VALUES (?,?,?,?)",
-        (title, content, now, now))
-    conn.commit()
-    audit_log("note-create", f"id={cur.lastrowid}", client_ip(request), user=user["username"])
-    return {"ok": True, "id": cur.lastrowid}
+    new_id = workspace_service.create_note(body.title, body.content,
+                                           user=user, ip=client_ip(request))
+    return {"ok": True, "id": new_id}
 
 
 @router.put("/notes/{nid}")
@@ -116,38 +105,32 @@ def delete_note(nid: int, request: Request, user: dict = Depends(require_admin))
 
 # ---------- 待办 ----------
 @router.get("/todos")
-def list_todos(limit: int = 20, offset: int = 0, user: dict = Depends(require_admin)):
-    limit, offset = _paginate(limit, offset)
-    conn = db.conn()
-    rows = [dict(r) for r in conn.execute(
-        "SELECT id, content, done, due, priority, created_at FROM workspace.todos ORDER BY done ASC, priority DESC, id DESC LIMIT ? OFFSET ?",
-        (limit, offset))]
-    total = conn.execute("SELECT COUNT(*) n FROM workspace.todos").fetchone()["n"]
-    return {"items": rows, "total": total, "limit": limit, "offset": offset}
+def list_todos(limit: int = 20, offset: int = 0, done: int = -1, project_id: int = -1,
+               user: dict = Depends(require_admin)):
+    return workspace_service.list_todos(limit, offset, done, project_id)
 
 
 @router.post("/todos")
 def create_todo(body: TodoBody, request: Request, user: dict = Depends(require_admin)):
-    conn = db.conn()
-    due = _validate_due(body.due)
-    cur = conn.execute(
-        "INSERT INTO workspace.todos (content, done, due, priority, created_at) VALUES (?,?,?,?,?)",
-        (body.content.strip()[:500], 1 if body.done else 0, due, body.priority, _now()))
-    conn.commit()
-    audit_log("todo-create", f"id={cur.lastrowid}", client_ip(request), user=user["username"])
-    return {"ok": True, "id": cur.lastrowid}
+    try:
+        new_id = workspace_service.create_todo(
+            body.content, body.due, body.priority, body.done, body.project_id,
+            user=user, ip=client_ip(request))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"ok": True, "id": new_id}
 
 
 @router.put("/todos/{tid}")
 def toggle_todo(tid: int, body: TodoBody, request: Request, user: dict = Depends(require_admin)):
-    conn = db.conn()
-    due = _validate_due(body.due)
-    cur = conn.execute("UPDATE workspace.todos SET content=?, done=?, due=?, priority=? WHERE id=?",
-                       (body.content.strip()[:500], 1 if body.done else 0, due, body.priority, tid))
-    conn.commit()
-    if cur.rowcount == 0:
+    try:
+        ok = workspace_service.update_todo(
+            tid, body.content, body.done, body.due, body.priority, body.project_id,
+            user=user, ip=client_ip(request))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if not ok:
         raise HTTPException(status_code=404, detail="待办不存在")
-    audit_log("todo-update", f"id={tid}", client_ip(request), user=user["username"])
     return {"ok": True}
 
 

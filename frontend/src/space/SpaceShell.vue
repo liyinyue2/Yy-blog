@@ -65,6 +65,7 @@ const SECTIONS = [
     key: 'ai', label: 'AI 中心', base: '/space/ai/chat',
     items: [
       { label: 'AI 对话', to: '/space/ai/chat' },
+      { label: '模型配置', to: '/space/ai/config' },
       { label: '智能体', to: '/space/ai/agents' },
       { label: '工作流', to: '/space/ai/flows' },
     ],
@@ -98,6 +99,8 @@ const gateErr = ref('')
 const gating = ref(false)
 const active = ref(sectionOf(route.path))
 
+const isAi = computed(() => route.path.startsWith('/space/ai'))
+const AI_TABS = (SECTIONS.find(s => s.key === 'ai') || { items: [] }).items
 const current = computed(() => SECTIONS.find(s => s.key === active.value) || SECTIONS[0])
 const isOn = to => {
   const url = new URL(to, 'http://x')
@@ -166,7 +169,7 @@ onBeforeUnmount(() => { clearInterval(timer); clearTimeout(searchTimer) })
     <p class="gate-error">{{ gateErr }}</p>
   </form>
 
-  <div v-else class="space-shell">
+  <div v-else class="space-shell" :class="{ 'ai-scope': isAi }">
     <!-- 第 1 列：分区 -->
     <nav class="space-icons" aria-label="空间分区" v-slide-ball="{ active: '.on', radius: '14px' }">
       <div class="icon-brand" title="数字空间">Y</div>
@@ -182,8 +185,8 @@ onBeforeUnmount(() => { clearInterval(timer); clearTimeout(searchTimer) })
       </div>
     </nav>
 
-    <!-- 第 2 列：当前分区子项 -->
-    <aside class="space-rail">
+    <!-- 第 2 列：当前分区子项（AI 中心改用顶部标签） -->
+    <aside v-if="!isAi" class="space-rail">
       <p class="rail-title">{{ current.label }}</p>
       <div class="rail-list" v-slide-ball="{ radius: 'var(--r-s)' }">
         <button v-for="it in current.items" :key="it.to" type="button" class="rail-item"
@@ -192,6 +195,11 @@ onBeforeUnmount(() => { clearInterval(timer); clearTimeout(searchTimer) })
     </aside>
 
     <div class="space-main">
+      <nav v-if="isAi" class="ai-tabs" aria-label="AI 中心导航">
+        <router-link v-for="t in AI_TABS" :key="t.to" :to="t.to" class="ai-tab"
+                     :class="{ on: isOn(t.to) }">{{ t.label }}</router-link>
+      </nav>
+
       <header class="space-top">
         <div class="top-clock"><b>{{ clock }}</b><span>{{ today }}</span></div>
         <div class="top-search">

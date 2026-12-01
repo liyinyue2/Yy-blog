@@ -3,6 +3,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { api, asList, errOf } from '../api/client'
 import { vSlideBall } from '../directives/slideBall'
+import { PRIORITIES, priorityOf } from './priority'
 
 const items = ref([])
 const text = ref('')
@@ -59,7 +60,7 @@ onMounted(load)
       <input v-model="text" placeholder="要做什么？" maxlength="500" />
       <input v-model="due" type="date" aria-label="截止日期" />
       <select v-model.number="priority" aria-label="优先级">
-        <option :value="0">普通</option><option :value="1">重要</option><option :value="2">紧急</option>
+        <option v-for="p in PRIORITIES" :key="p.value" :value="p.value">{{ p.label }}</option>
       </select>
       <button type="submit" class="g-btn--primary">添加</button>
       <span v-if="note" class="hint">{{ note }}</span>
@@ -71,7 +72,7 @@ onMounted(load)
                 :aria-label="t.done ? '标记未完成' : '标记完成'">✓</button>
         <div class="body">
           <span :class="{ done: t.done }">{{ t.content }}</span>
-          <em v-if="t.priority" class="g-tag danger">{{ t.priority === 2 ? '紧急' : '重要' }}</em>
+          <em class="g-tag" :class="'p-' + priorityOf(t.priority).tone">{{ priorityOf(t.priority).label }}</em>
           <em v-if="t.due" class="g-tag" :class="{ danger: overdue(t) }">{{ overdue(t) ? '逾期 ' : '' }}{{ t.due }}</em>
         </div>
         <button type="button" class="danger g-btn--sm" @click="del(t)">删除</button>

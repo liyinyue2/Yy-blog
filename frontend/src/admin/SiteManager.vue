@@ -16,6 +16,7 @@ import ProjectsPanel from './panels/ProjectsPanel.vue'
 import SettingsPanel from './panels/SettingsPanel.vue'
 import AuditPanel from './panels/AuditPanel.vue'
 import AccountPanel from './panels/AccountPanel.vue'
+import AiConfigPanel from './panels/AiConfigPanel.vue'
 import FileBrowser from '../components/FileBrowser.vue'
 
 const props = defineProps({ panel: { type: String, default: 'workspace' } })
@@ -36,6 +37,7 @@ const PANELS = {
   settings: SettingsPanel,
   audit: AuditPanel,
   admins: AccountPanel,
+  'ai-config': AiConfigPanel,
 }
 
 const current = computed(() => {

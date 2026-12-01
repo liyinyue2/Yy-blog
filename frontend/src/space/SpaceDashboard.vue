@@ -8,6 +8,7 @@ import { useRouter } from 'vue-router'
 import { api, asList } from '../api/client'
 import { projectStatusLabel } from '../constants'
 import PomodoroCard from '../components/PomodoroCard.vue'
+import { priorityOf } from './priority'
 
 const router = useRouter()
 
@@ -105,7 +106,7 @@ onMounted(() => { load(); document.addEventListener('visibilitychange', onVisibl
             <button type="button" class="tick" :class="{ on: t.done }" @click="toggleTodo(t)"
                     :aria-label="t.done ? '标记未完成' : '标记完成'">✓</button>
             <span :class="{ done: t.done }">{{ t.content }}</span>
-            <em v-if="t.priority" class="g-tag danger">{{ t.priority === 2 ? '紧急' : '重要' }}</em>
+            <em class="g-tag" :class="'p-' + priorityOf(t.priority).tone">{{ priorityOf(t.priority).label }}</em>
             <em v-if="t.due" class="g-tag">{{ t.due }}</em>
           </li>
           <li v-if="!todos.length && !loading" class="hint">暂无待办，去「效率工具 → 待办事项」添加。</li>

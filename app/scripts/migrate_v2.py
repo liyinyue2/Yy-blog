@@ -286,12 +286,32 @@ def _ensure_article_kind(conn) -> None:
 
 
 def _ensure_todo_fields(conn) -> None:
-    """v2.3 P3：workspace.todos 增强字段（due 到期日 / priority 优先级），启动自愈。"""
+    """v2.3 P3：workspace.todos 增强字段（due 到期日 / priority 优先级），启动自愈。
+
+    v4.6：新增 project_id —— 待办不再游离于项目之外，成为"项目 → 任务"的一环。
+    跨库外键无法用 REFERENCES 约束（project 在 main 库），因此只存整数，
+    由应用层在写入前校验项目是否存在。
+    """
     cols = {r[1] for r in conn.execute("PRAGMA workspace.table_info(todos)")}
     if "due" not in cols:
         conn.execute("ALTER TABLE workspace.todos ADD COLUMN due TEXT NOT NULL DEFAULT ''")
     if "priority" not in cols:
         conn.execute("ALTER TABLE workspace.todos ADD COLUMN priority INTEGER NOT NULL DEFAULT 0")
+    if "project_id" not in cols:
+        conn.execute("ALTER TABLE workspace.todos ADD COLUMN project_id INTEGER NOT NULL DEFAULT 0")
+
+
+def _ensure_focus_links(conn) -> None:
+    """v4.6：番茄钟与待办/项目的关系字段，启动自愈。
+
+    这是「专注去向」的数据基础：一次番茄不再只是一个时长，而是
+    "我为哪个项目的哪件事投入了 25 分钟"。
+    """
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(pomodoro_sessions)")}
+    if "todo_id" not in cols:
+        conn.execute("ALTER TABLE pomodoro_sessions ADD COLUMN todo_id INTEGER NOT NULL DEFAULT 0")
+    if "project_id" not in cols:
+        conn.execute("ALTER TABLE pomodoro_sessions ADD COLUMN project_id INTEGER NOT NULL DEFAULT 0")
 
 
 def _ensure_message_status(conn) -> None:
@@ -310,6 +330,70 @@ def _ensure_file_starred(conn) -> None:
     cols = {r[1] for r in conn.execute("PRAGMA table_info(files)")}
     if "is_starred" not in cols:
         conn.execute("ALTER TABLE files ADD COLUMN is_starred INTEGER NOT NULL DEFAULT 0")
+
+
+def _ensure_ai_agent_schema(conn) -> None:
+    """v4.5 P1：Agent 工具调用记录表，启动自愈（幂等）。
+
+    不建外键：沿用本项目跨表纪律，会话删除时由应用层清理。
+    status: pending → executing → done / failed；pending → cancelled / expired。
+    """
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS ai_tool_calls (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            conversation_id INTEGER NOT NULL,
+            tool_call_id TEXT NOT NULL DEFAULT '',
+            tool_name TEXT NOT NULL,
+            args_json TEXT NOT NULL DEFAULT '{}',
+            result_json TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'pending',
+            requires_confirmation INTEGER NOT NULL DEFAULT 0,
+            idempotency_key TEXT NOT NULL,
+            duration_ms INTEGER NOT NULL DEFAULT 0,
+            error TEXT NOT NULL DEFAULT '',
+            user_id INTEGER,
+            created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+            executed_at TEXT NOT NULL DEFAULT ''
+        )"""
+    )
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_ai_tool_idem "
+                 "ON ai_tool_calls(idempotency_key)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_ai_tool_conv "
+                 "ON ai_tool_calls(conversation_id, id DESC)")
+
+
+def _ensure_plan_schema(conn) -> None:
+    """v4.6 P2.4：计划阶段实体 + 待办归属字段（启动自愈，幂等）。
+
+    归属选择：阶段表放在 workspace 库，与 todos 同库。
+    理由：
+    - todos 已在 workspace 库，阶段与任务 1:N，同库可做真实关联查询；
+    - projects 在 main 库，跨库无法建外键，因此 project_id 只存整数，
+      由应用层在写入前校验项目存在（与 todos.project_id 同一纪律）；
+    - 不在 main 库建阶段表，避免"项目在 A 库、任务在 B 库、阶段在 A 库"的三方 JOIN。
+    """
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS workspace.plan_phases (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            project_id INTEGER NOT NULL,
+            name TEXT NOT NULL,
+            objective TEXT NOT NULL DEFAULT '',
+            deliverable TEXT NOT NULL DEFAULT '',
+            start_date TEXT NOT NULL DEFAULT '',
+            end_date TEXT NOT NULL DEFAULT '',
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'pending',
+            created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+        )"""
+    )
+    # 注意：CREATE INDEX 不能带 schema 前缀写在表名上，schema 要放在索引名前
+    conn.execute("CREATE INDEX IF NOT EXISTS workspace.idx_plan_phase_project "
+                 "ON plan_phases(project_id, sort_order)")
+    cols = {r[1] for r in conn.execute("PRAGMA workspace.table_info(todos)")}
+    if "phase_id" not in cols:
+        conn.execute("ALTER TABLE workspace.todos ADD COLUMN phase_id INTEGER NOT NULL DEFAULT 0")
+    conn.execute("CREATE INDEX IF NOT EXISTS workspace.idx_todo_phase "
+                 "ON todos(phase_id)")
 
 
 def run(quiet: bool = False) -> None:
@@ -336,7 +420,10 @@ def run(quiet: bool = False) -> None:
     _ensure_message_status(conn)
     _ensure_article_kind(conn)
     _ensure_todo_fields(conn)
+    _ensure_focus_links(conn)
     _ensure_file_starred(conn)
+    _ensure_ai_agent_schema(conn)
+    _ensure_plan_schema(conn)
     for sql in INDEXES:
         conn.execute(sql)
     _seed(conn)

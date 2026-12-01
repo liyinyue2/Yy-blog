@@ -30,3 +30,7 @@ Thumbs.db
 .idea/
 .vscode/
 *.log
+
+# 本地工作区与测试产物
+.workbuddy/
+tests/_shots/

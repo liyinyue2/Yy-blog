@@ -17,6 +17,7 @@ from app.core.config import settings
 from app.core.database import db
 from app.core.ratelimit import client_ip
 from app.core.security import require_admin
+from app.modules.cloud import service as cloud_service
 
 router = APIRouter(prefix="/api", tags=["cloud"])
 
@@ -135,22 +136,7 @@ async def cloud_upload(request: Request, file: UploadFile, user: dict = Depends(
 def list_files(limit: int = 50, offset: int = 0, q: str = "", star: int = -1,
                user: dict = Depends(require_admin)):
     """文件列表：q 文件名搜索；star=1 仅收藏 / star=0 仅未收藏 / 其余全部。"""
-    limit = max(1, min(limit, 100))
-    sql = "SELECT id, original_name, size, mime, is_starred, created_at FROM files"
-    params: list = []
-    conds = []
-    if q.strip():
-        conds.append("original_name LIKE ?")
-        params.append(f"%{q.strip()}%")
-    if star in (0, 1):
-        conds.append("is_starred = ?")
-        params.append(star)
-    if conds:
-        sql += " WHERE " + " AND ".join(conds)
-    sql += " ORDER BY is_starred DESC, id DESC LIMIT ? OFFSET ?"
-    params += [limit, max(0, offset)]
-    rows = [dict(r) for r in db.conn().execute(sql, params)]
-    return rows
+    return cloud_service.list_files(limit, offset, q, star)
 
 
 class StarBody(BaseModel):

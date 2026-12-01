@@ -10,6 +10,7 @@ from app.core.audit import audit_log
 from app.core.database import db
 from app.core.ratelimit import client_ip
 from app.core.security import require_admin
+from app.modules.space import service as space_service
 
 router = APIRouter(prefix="/api/space", tags=["space"])
 
@@ -18,100 +19,36 @@ class PomodoroBody(BaseModel):
     label: str = Field(default="", max_length=120)
     minutes: int = Field(default=25, ge=1, le=180)
     completed: bool = True
+    todo_id: int = Field(default=0, ge=0)      # 关联的待办（可选）
+    project_id: int = Field(default=0, ge=0)   # 关联的项目（可选，可由待办推导）
 
 
 @router.get("/search")
 def space_search(q: str = "", user: dict = Depends(require_admin)):
-    q = (q or "").strip()[:80]
-    if not q:
-        return {"q": "", "groups": []}
-    like = f"%{q}%"
-    conn = db.conn()
-    groups: list[dict] = []
-
-    articles = conn.execute(
-        "SELECT slug, title, summary, kind FROM articles"
-        " WHERE title LIKE ? OR summary LIKE ? ORDER BY published_at DESC LIMIT 6",
-        (like, like)).fetchall()
-    if articles:
-        groups.append({"type": "article", "label": "文章 / 笔记",
-                       "items": [{"title": r["title"], "kind": r["kind"],
-                                  "url": f"/post-{r['slug']}.html"} for r in articles]})
-
-    notes = conn.execute(
-        "SELECT id, title, substr(content, 1, 80) AS excerpt, updated_at FROM workspace.notes"
-        " WHERE title LIKE ? OR content LIKE ? ORDER BY updated_at DESC LIMIT 6",
-        (like, like)).fetchall()
-    if notes:
-        groups.append({"type": "note", "label": "私人笔记",
-                       "items": [{"id": r["id"], "title": r["title"] or "(无标题)",
-                                  "excerpt": r["excerpt"]} for r in notes]})
-
-    projects = conn.execute(
-        "SELECT slug, name, summary, status FROM projects"
-        " WHERE name LIKE ? OR summary LIKE ? ORDER BY sort ASC LIMIT 6",
-        (like, like)).fetchall()
-    if projects:
-        groups.append({"type": "project", "label": "项目",
-                       "items": [{"name": r["name"], "status": r["status"],
-                                  "url": f"/projects/{r['slug']}.html"} for r in projects]})
-
-    files = conn.execute(
-        "SELECT id, original_name, size, created_at FROM files"
-        " WHERE original_name LIKE ? ORDER BY id DESC LIMIT 6",
-        (like,)).fetchall()
-    if files:
-        groups.append({"type": "file", "label": "网盘文件",
-                       "items": [{"id": r["id"], "name": r["original_name"],
-                                  "size": r["size"]} for r in files]})
-
-    tracks = conn.execute(
-        "SELECT id, title, artist FROM music.tracks"
-        " WHERE title LIKE ? OR artist LIKE ? ORDER BY id DESC LIMIT 6",
-        (like, like)).fetchall()
-    if tracks:
-        groups.append({"type": "track", "label": "音乐",
-                       "items": [{"id": r["id"], "title": r["title"],
-                                  "artist": r["artist"]} for r in tracks]})
-
-    todos = conn.execute(
-        "SELECT id, content, done, due FROM workspace.todos"
-        " WHERE content LIKE ? ORDER BY id DESC LIMIT 6",
-        (like,)).fetchall()
-    if todos:
-        groups.append({"type": "todo", "label": "待办",
-                       "items": [{"id": r["id"], "content": r["content"],
-                                  "done": bool(r["done"])} for r in todos]})
-
-    return {"q": q, "groups": groups}
+    return space_service.search(q)
 
 
 @router.get("/pomodoro")
-def list_pomodoro(limit: int = 20, offset: int = 0, user: dict = Depends(require_admin)):
-    limit = max(1, min(limit, 100))
-    conn = db.conn()
-    rows = [dict(r) for r in conn.execute(
-        "SELECT id, label, minutes, completed, started_at FROM pomodoro_sessions"
-        " ORDER BY id DESC LIMIT ? OFFSET ?", (limit, max(0, offset)))]
-    total = conn.execute("SELECT COUNT(*) n FROM pomodoro_sessions").fetchone()["n"]
-    today = conn.execute(
-        "SELECT COUNT(*) n FROM pomodoro_sessions WHERE completed=1 AND started_at LIKE ?",
-        (db.conn().execute("SELECT date('now','localtime') d").fetchone()["d"] + "%",)).fetchone()["n"]
-    return {"items": rows, "total": total, "today": today}
+def list_pomodoro(limit: int = 20, offset: int = 0, project_id: int = -1,
+                  user: dict = Depends(require_admin)):
+    return space_service.list_pomodoro(limit, offset, project_id)
 
 
 @router.post("/pomodoro")
 def create_pomodoro(body: PomodoroBody, request: Request, user: dict = Depends(require_admin)):
-    conn = db.conn()
-    from datetime import datetime
-    cur = conn.execute(
-        "INSERT INTO pomodoro_sessions (label, minutes, completed, started_at) VALUES (?,?,?,?)",
-        (body.label.strip()[:120], body.minutes, 1 if body.completed else 0,
-         datetime.now().isoformat(timespec="seconds")))
-    conn.commit()
-    audit_log("pomodoro-create", f"min={body.minutes} completed={body.completed}",
-              client_ip(request), user=user["username"])
-    return {"ok": True, "id": cur.lastrowid}
+    try:
+        new_id = space_service.create_pomodoro(
+            body.label, body.minutes, body.completed, body.todo_id, body.project_id,
+            user=user, ip=client_ip(request))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"ok": True, "id": new_id}
+
+
+@router.get("/focus-summary")
+def focus_summary(days: int = 7, user: dict = Depends(require_admin)):
+    """专注去向：今日分钟数 + 最近 N 天按项目 / 按天聚合。"""
+    return space_service.focus_summary(days)
 
 
 @router.get("/netinfo")
