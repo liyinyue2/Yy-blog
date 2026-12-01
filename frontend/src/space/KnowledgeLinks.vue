@@ -8,11 +8,20 @@
  * 点开一条笔记 → 展示已落库的关联（auto/manual），可「重新分析」= 重算并 UPSERT。
  *
  * 关联算法在 app/modules/knowledge/service.py：关键词 + 标签共现 + 同项目共现，
- * 没有向量检索，因此每一条关联都能用一句人话解释 —— 面板把 reason 原样显示出来。
+ * 没有向量检索；AI 配置可用时追加语义打分并标注 score_source，失败自动回退词面。
+ * 每一条关联都能用一句人话解释 —— 面板把 reason 原样显示出来。
+ *
+ * 复用方式：PlanDetailDrawer 传 scope="todo" + scope-id 并置 embedded，
+ * 本组件直接展示该维度的相关笔记，确认/忽略按钮沿用同一套展示逻辑。
  */
 import { computed, onMounted, ref } from 'vue'
 import { api, asList, errOf } from '../api/client'
 
+const props = defineProps({
+  scope: { type: String, default: '' },        // '' | 'todo' | 'project'
+  scopeId: { type: Number, default: 0 },
+  embedded: { type: Boolean, default: false }, // 嵌入模式：隐藏 tabs/搜索/关系图
+})
 const emit = defineEmits(['close'])
 
 const tab = ref('topic')
@@ -29,6 +38,7 @@ const note = ref('')
 const links = ref([])
 const activeNote = ref(null)
 const syncing = ref(false)
+const deciding = ref(0)
 const graph = ref(null)
 const graphNote = ref('')
 
@@ -52,16 +62,22 @@ const search = async () => {
   note.value = ''
   activeNote.value = null
   links.value = []
-  const path = tab.value === 'project'
-    ? `/api/space/knowledge/related?project_id=${projectId.value}&limit=12`
-    : `/api/space/knowledge/related?q=${encodeURIComponent(q.value)}&limit=12`
+  const path = props.embedded && props.scopeId
+    ? `/api/space/knowledge/related?${props.scope}_id=${props.scopeId}&limit=12`
+    : tab.value === 'project'
+      ? `/api/space/knowledge/related?project_id=${projectId.value}&limit=12`
+      : `/api/space/knowledge/related?q=${encodeURIComponent(q.value)}&limit=12`
   const r = await api(path)
   loading.value = false
   if (!r.ok) { note.value = errOf(r.data, '查询失败'); items.value = []; return }
   items.value = asList(r.data)
   total.value = r.data.total ?? items.value.length
-  scope.value = r.data.project ? `项目「${r.data.project.name}」` : `关键词「${r.data.q || q.value}」`
-  terms.value = (r.data.project ? r.data.project.goal_terms : r.data.terms) || []
+  const label = r.data.todo
+    ? `待办「${r.data.todo.content}」`
+    : r.data.project ? `项目「${r.data.project.name}」` : `关键词「${r.data.q || q.value}」`
+  const via = r.data.score_source === 'model' ? 'AI 语义 + 词面' : '词面共现'
+  scope.value = `${label} · ${via}`
+  terms.value = (r.data.todo ? [] : (r.data.project ? r.data.project.goal_terms : r.data.terms)) || []
 }
 
 const openNote = async item => {
@@ -93,6 +109,32 @@ const unlink = async link => {
   const r = await api(`/api/space/knowledge/links/${link.id}`, { method: 'DELETE' })
   if (!r.ok) { note.value = errOf(r.data, '解除失败'); return }
   links.value = linksOf(r.data)
+  if (props.embedded) await search()
+}
+
+/* 确认 / 忽略：有 link_id 改 origin；尚无关联行则按当前维度新建（不删行、不重算） */
+const decide = async (item, action) => {
+  if (!props.scope || !props.scopeId || deciding.value) return
+  deciding.value = item.id
+  const r = item.link_id
+    ? await api(`/api/space/knowledge/links/${item.link_id}/${action}`, { method: 'POST' })
+    : await api('/api/space/knowledge/links', {
+        method: 'POST',
+        body: JSON.stringify({
+          note_id: item.id, target_type: props.scope, target_id: props.scopeId,
+          origin: action === 'ignore' ? 'ignored' : 'manual',
+        }),
+      })
+  deciding.value = 0
+  if (!r.ok) { note.value = errOf(r.data, action === 'ignore' ? '忽略失败' : '确认失败'); return }
+  await search()
+}
+
+const decideLink = async (link, action) => {
+  const r = await api(`/api/space/knowledge/links/${link.id}/${action}`, { method: 'POST' })
+  if (!r.ok) { note.value = errOf(r.data, '操作失败'); return }
+  links.value = linksOf(r.data)
+  if (props.embedded) await search()
 }
 
 /* ---------- 关联视图：二部图（左笔记 / 右关联实体），纯 SVG，不引入库 ---------- */
@@ -167,6 +209,7 @@ onMounted(async () => {
       <button type="button" class="kl-icon" title="关闭" @click="emit('close')">×</button>
     </header>
 
+    <template v-if="!embedded">
     <div class="kl-tabs">
       <button type="button" :class="{ on: tab === 'topic' }" @click="switchTab('topic')">按主题</button>
       <button type="button" :class="{ on: tab === 'project' }" @click="switchTab('project')">按项目</button>
@@ -186,6 +229,7 @@ onMounted(async () => {
         <button type="button" class="kl-btn" :disabled="loading" @click="search">推荐</button>
       </template>
     </div>
+    </template>
 
     <div class="kl-body">
       <div v-if="note" class="kl-error">{{ note }}</div>
@@ -237,9 +281,16 @@ onMounted(async () => {
               <span class="kl-excerpt">{{ it.excerpt }}</span>
               <span class="kl-meta">
                 <b class="kl-weight">{{ it.weight }}</b>
+                <span class="kl-src">{{ it.score_source === 'model' ? 'AI 语义' : '词面' }}</span>
                 <span class="kl-reason">{{ it.reason || '按项目关键词命中' }}</span>
               </span>
             </button>
+            <div v-if="embedded && scope && scopeId" class="kl-decide">
+              <button type="button" class="kl-btn" :disabled="deciding === it.id"
+                      @click="decide(it, 'confirm')">确认</button>
+              <button type="button" class="kl-btn" :disabled="deciding === it.id"
+                      @click="decide(it, 'ignore')">忽略</button>
+            </div>
           </li>
         </ul>
       </template>
@@ -260,11 +311,19 @@ onMounted(async () => {
         <ul class="kl-links">
           <li v-for="l in links" :key="l.id">
             <span class="kl-type">{{ typeLabel(l.target_type) }}</span>
-            <span class="kl-link-title">{{ l.target_title || '（已删除）' }}</span>
+            <span class="kl-link-title">
+              {{ l.target_title || '（已删除）' }}
+              <em v-if="l.reason" class="kl-reason">{{ l.reason }}</em>
+            </span>
             <span class="kl-weight">{{ l.weight }}</span>
-            <button v-if="l.origin === 'manual'" type="button" class="kl-del"
-                    title="解除人工关联" @click="unlink(l)">解除</button>
-            <span v-else class="kl-auto">自动</span>
+            <span class="kl-src">{{ l.source }}</span>
+            <template v-if="l.origin === 'manual'">
+              <button type="button" class="kl-del" title="解除人工关联" @click="unlink(l)">解除</button>
+            </template>
+            <template v-else>
+              <button type="button" class="kl-del" title="确认这条关联" @click="decideLink(l, 'confirm')">确认</button>
+              <button type="button" class="kl-del" title="忽略后重算不再推荐" @click="decideLink(l, 'ignore')">忽略</button>
+            </template>
           </li>
         </ul>
       </template>
@@ -327,6 +386,13 @@ onMounted(async () => {
   color: var(--ai-accent); font-size: 10.5px; font-weight: 600;
 }
 .kl-reason { font-size: 10.5px; color: var(--ai-muted); }
+.kl-src {
+  flex: none; padding: 0 5px; border-radius: 999px; background: var(--ai-bg);
+  color: var(--ai-muted); font-size: 10px;
+}
+.kl-decide { display: flex; gap: 6px; margin-top: 6px; }
+.kl-decide .kl-btn { padding: 3px 10px; font-size: 11px; }
+.kl-link-title em { display: block; margin-top: 2px; font-style: normal; }
 .kl-back {
   margin: 6px 0 4px; padding: 3px 8px; border: 0; border-radius: var(--ai-r-sm);
   background: none; color: var(--ai-accent); font-size: 11.5px; cursor: pointer;

@@ -9,6 +9,7 @@
  */
 import { ref, computed, watch } from 'vue'
 import { api, errOf } from '../../api/client'
+import KnowledgeLinks from '../../space/KnowledgeLinks.vue'
 
 const props = defineProps({ projectId: { type: Number, default: 0 } })
 const emit = defineEmits(['close'])
@@ -17,12 +18,21 @@ const detail = ref(null)
 const progress = ref(null)
 const analysis = ref(null)
 const pendingAdj = ref(null)
+const lastRun = ref(null)
+const kind = ref('reschedule')
 const state = ref('loading')
 const note = ref('')
 const busy = ref(false)
 const msg = ref('')
+const knowledgeTodo = ref(0)   // 任务旁「相关知识」入口：复用 KnowledgeLinks 面板
 
 const base = computed(() => `/api/space/plans/${props.projectId}`)
+const KINDS = [
+  { value: 'reschedule', label: '顺延', hint: '按偏差把逾期任务与超期阶段整体后移' },
+  { value: 'split', label: '拆分', hint: '把一条大任务拆成 2-3 条子任务' },
+  { value: 'rebalance', label: '重排日期', hint: '按剩余天数重新铺开未完成任务，总数不变' },
+  { value: 'reprioritize', label: '调优先级', hint: '按截止顺序重排优先级，不改日期' },
+]
 
 const load = async (silent = false) => {
   if (!props.projectId) return
@@ -32,13 +42,15 @@ const load = async (silent = false) => {
     api(base.value),
     api(`${base.value}/progress`),
     api(`${base.value}/analysis`),
-    api(`${base.value}/adjustments?status=proposed&limit=1`),
+    api(`${base.value}/adjustments?limit=5`),
   ])
   if (!d.ok) { state.value = 'error'; note.value = errOf(d.data, '该项目还没有分阶段计划'); return }
   detail.value = d.data
   progress.value = p.ok ? p.data : null
   analysis.value = a.ok ? a.data : null
-  pendingAdj.value = adj.ok ? (adj.data.items?.[0] || null) : null
+  const items = adj.ok ? (adj.data.items || []) : []
+  pendingAdj.value = items.find(x => x.status === 'proposed') || null
+  lastRun.value = items.find(x => ['succeeded', 'partial', 'failed'].includes(x.status)) || null
   state.value = 'ok'
 }
 watch(() => props.projectId, () => load(), { immediate: true })
@@ -54,13 +66,30 @@ const STATUS_TEXT = { pending: '未开始', active: '进行中', done: '已完�
 
 const flash = text => { msg.value = text; setTimeout(() => { if (msg.value === text) msg.value = '' }, 4000) }
 
+const PRIORITY_TEXT = { 0: '普通', 1: '重要', 2: '紧急' }
+const RUN_TEXT = { succeeded: '全部成功', partial: '部分成功', failed: '执行失败' }
+
+const beforeText = t => {
+  if (t.before?.priority !== undefined) return PRIORITY_TEXT[t.before.priority] ?? t.before.priority
+  return t.before?.due || '—'
+}
+const afterText = t => {
+  if (t.after?.priority !== undefined) return PRIORITY_TEXT[t.after.priority] ?? t.after.priority
+  if (t.after?.children) {
+    return t.after.children.map(c => `${c.title}（${c.due}）`).join('；')
+  }
+  return t.after?.due || '—'
+}
+
 const propose = async () => {
   busy.value = true; msg.value = ''
-  const r = await api(`${base.value}/adjustments`, { method: 'POST', body: '{}' })
+  const r = await api(`${base.value}/adjustments`, {
+    method: 'POST', body: JSON.stringify({ kind: kind.value }),
+  })
   busy.value = false
   if (!r.ok) { flash(errOf(r.data, '生成失败：当前可能没有需要调整的差异')); return }
   await load(true)
-  flash('方案已生成，确认后才会修改截止日期')
+  flash(`已生成「${KINDS.find(k => k.value === kind.value)?.label || kind.value}」方案，确认后才会修改数据`)
 }
 
 const applyAdj = async () => {
@@ -69,9 +98,23 @@ const applyAdj = async () => {
   const r = await api(`${base.value}/adjustments/${pendingAdj.value.id}/apply`, { method: 'POST' })
   busy.value = false
   if (!r.ok) { flash(errOf(r.data, '应用失败，请重新生成方案')); return }
-  const n = r.data?.applied || {}
+  const c = r.data?.counts || {}
   await load(true)
-  flash(`已应用：${n.todos || 0} 条任务、${n.phases || 0} 个阶段`)
+  flash(r.data.status === 'succeeded'
+    ? `已应用：${c.todos || 0} 条任务、${c.phases || 0} 个阶段`
+    : `${RUN_TEXT[r.data.status] || r.data.status}：成功 ${c.ok || 0} 条、失败 ${c.failed || 0} 条`)
+}
+
+const retryAdj = async () => {
+  const target = pendingAdj.value || lastRun.value
+  if (!target) return
+  busy.value = true
+  const r = await api(`${base.value}/adjustments/${target.id}/retry`, { method: 'POST' })
+  busy.value = false
+  if (!r.ok) { flash(errOf(r.data, '重试失败')); return }
+  const c = r.data?.counts || {}
+  await load(true)
+  flash(`重试完成：${RUN_TEXT[r.data.status] || r.data.status}（成功 ${c.ok || 0} / 失败 ${c.failed || 0}）`)
 }
 
 const rejectAdj = async () => {
@@ -143,18 +186,30 @@ const dismiss = async (alertId) => {
           <p v-else class="hint">未检测到逾期或进度异常。</p>
         </section>
 
-        <!-- 调整方案：草稿 → 确认 → 落库 -->
+        <!-- 调整方案：草稿 → 确认 → 落库（逐条执行，失败可重试） -->
         <section class="block adjust">
           <header class="block-head">
             <h4>调整方案</h4>
-            <button type="button" class="g-btn--sm" :disabled="busy || !gaps.length"
-                    @click="propose">生成方案</button>
+            <span class="hint">{{ (KINDS.find(k => k.value === kind) || {}).hint }}</span>
           </header>
 
+          <div class="kind-row">
+            <button v-for="k in KINDS" :key="k.value" type="button" class="kind-chip"
+                    :class="{ on: kind === k.value }" :disabled="busy" @click="kind = k.value">
+              {{ k.label }}
+            </button>
+          </div>
+
           <p v-if="!pendingAdj" class="hint">
-            按实际偏差生成顺延方案（只顺延逾期任务与超期阶段，不删除、不跨阶段搬移）。
-            生成后需确认才会修改真实数据。
+            生成的是<b>草稿</b>，业务数据不变；点「确认应用」才落库，应用前逐条校验是否被改动。
           </p>
+
+          <div v-if="!pendingAdj" class="adj-actions">
+            <button type="button" class="g-btn--sm is-primary"
+                    :disabled="busy || (kind === 'reschedule' && !gaps.length)"
+                    @click="propose">生成方案</button>
+            <span v-if="kind === 'reschedule' && !gaps.length" class="hint">当前无差异，无需顺延</span>
+          </div>
 
           <template v-else>
             <p class="adj-title">{{ pendingAdj.title }}</p>
@@ -164,8 +219,8 @@ const dismiss = async (alertId) => {
               <tbody>
                 <tr v-for="t in pendingAdj.diff.todos" :key="'t' + t.id">
                   <td class="cell-name">{{ t.title }}</td>
-                  <td>{{ t.before.due || '—' }}</td>
-                  <td class="after">{{ t.after.due }}</td>
+                  <td>{{ beforeText(t) }}</td>
+                  <td class="after">{{ afterText(t) }}</td>
                 </tr>
                 <tr v-for="ph in pendingAdj.diff.phases" :key="'p' + ph.id">
                   <td class="cell-name">阶段：{{ ph.name }}</td>
@@ -178,9 +233,35 @@ const dismiss = async (alertId) => {
               <button type="button" class="g-btn--sm is-primary" :disabled="busy"
                       @click="applyAdj">确认应用</button>
               <button type="button" class="g-btn--sm" :disabled="busy" @click="rejectAdj">忽略</button>
-              <span class="hint">应用前会逐条校验数据是否被改动，不一致则整笔回滚。</span>
+              <span class="hint">
+                有效期至 {{ pendingAdj.expires_at || '—' }}，过期后需重新生成
+              </span>
             </div>
           </template>
+
+          <!-- 上次执行结果：失败条目单列，可只重试失败项 -->
+          <div v-if="lastRun && !pendingAdj" class="run-box" :class="'run-' + lastRun.status">
+            <div class="run-head">
+              <b>{{ RUN_TEXT[lastRun.status] || lastRun.status }}</b>
+              <span class="hint">
+                {{ lastRun.title }}
+                <template v-if="lastRun.counts && lastRun.counts.total">
+                  · 成功 {{ lastRun.counts.ok || 0 }} / {{ lastRun.counts.total }} 条
+                </template>
+              </span>
+            </div>
+            <ul v-if="lastRun.failed_items && lastRun.failed_items.length" class="fail-list">
+              <li v-for="f in lastRun.failed_items" :key="'f' + f.id">
+                <b>#{{ f.id }}</b> {{ f.error || '未执行' }}
+              </li>
+            </ul>
+            <div v-if="lastRun.can_retry" class="adj-actions">
+              <button type="button" class="g-btn--sm" :disabled="busy" @click="retryAdj">
+                重试失败项（{{ lastRun.failed_items.length }} 条）
+              </button>
+              <span class="hint">只重跑失败条目，已成功的不会重复执行</span>
+            </div>
+          </div>
         </section>
 
         <p v-if="detail.current_phase" class="hint">
@@ -212,6 +293,8 @@ const dismiss = async (alertId) => {
               <em class="g-tag" :class="'p-' + (t.priority === 2 ? 'urgent' : t.priority === 1 ? 'important' : 'normal')">
                 {{ t.priority === 2 ? '紧急' : t.priority === 1 ? '重要' : '普通' }}
               </em>
+              <button type="button" class="task-know" title="查看这条任务的相关笔记"
+                      @click.stop="knowledgeTodo = t.id">相关知识</button>
             </li>
             <li v-if="!ph.tasks.length" class="hint">该阶段暂无任务。</li>
           </ul>
@@ -233,6 +316,10 @@ const dismiss = async (alertId) => {
 
         <p v-if="msg" class="toast">{{ msg }}</p>
       </template>
+
+      <!-- 复用知识关联面板：只加入口，不重做抽屉布局 -->
+      <KnowledgeLinks v-if="knowledgeTodo" embedded scope="todo"
+                      :scope-id="knowledgeTodo" @close="knowledgeTodo = 0" />
     </div>
   </div>
 </template>
@@ -240,6 +327,7 @@ const dismiss = async (alertId) => {
 <style scoped>
 .plan-mask { position: fixed; inset: 0; background: rgba(16,18,22,.28); z-index: 60; display: flex; justify-content: flex-end; }
 .plan-drawer {
+  position: relative;
   width: min(560px, 92vw); height: 100%; overflow-y: auto; background: var(--surface, #fff);
   padding: 20px 22px 28px; box-shadow: -8px 0 32px rgba(16,18,22,.12); display: flex; flex-direction: column; gap: 14px;
 }
@@ -269,6 +357,18 @@ const dismiss = async (alertId) => {
 .gap-list p { margin: 4px 0 0; font-size: 11.5px; line-height: 1.6; color: var(--ink-2, #55555a); }
 
 .adjust .adj-title { margin: 0; font-size: 12.5px; font-weight: 600; }
+.kind-row { display: flex; gap: 6px; flex-wrap: wrap; }
+.kind-chip {
+  font: inherit; font-size: 11.5px; padding: 3px 10px; border-radius: 999px; cursor: pointer;
+  border: 1px solid #e2e5ec; background: #fff; color: var(--ink-2, #6b7280);
+}
+.kind-chip.on { border-color: #0a6cd6; color: #0a6cd6; background: #f2f8ff; }
+.kind-chip:disabled { opacity: .55; cursor: default; }
+.run-box { border-radius: 10px; padding: 9px 11px; background: var(--ai-bg, #f7f8fa); display: flex; flex-direction: column; gap: 6px; }
+.run-box.run-partial { background: #fffbf2; border: 1px solid #f4e2c0; }
+.run-box.run-failed { background: #fff7f7; border: 1px solid #f1c7c8; }
+.run-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; font-size: 12px; }
+.fail-list { margin: 0; padding-left: 16px; font-size: 11.5px; color: #8a4a4a; display: flex; flex-direction: column; gap: 3px; }
 .diff { width: 100%; border-collapse: collapse; font-size: 11.5px; }
 .diff th { text-align: left; font-weight: 500; color: var(--ink-2, #8a9099); padding: 4px 6px; border-bottom: 1px solid #e8eaf0; }
 .diff td { padding: 5px 6px; border-bottom: 1px solid #f2f3f6; }
@@ -286,6 +386,11 @@ const dismiss = async (alertId) => {
 .task-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .task-list li { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
 .task-title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.task-know {
+  flex: none; padding: 1px 7px; border: 1px solid #e8eaf0; border-radius: 999px;
+  background: transparent; color: var(--accent, #0a84ff); font-size: 10.5px; cursor: pointer;
+}
+.task-know:hover { border-color: var(--accent, #0a84ff); }
 .task-list li.done .task-title { color: var(--ink-2, #8a9099); text-decoration: line-through; }
 .tick-dot { width: 12px; height: 12px; border-radius: 4px; border: 1.5px solid #cfd3dc; flex: none; }
 .tick-dot.on { background: var(--accent, #0a84ff); border-color: var(--accent, #0a84ff); }

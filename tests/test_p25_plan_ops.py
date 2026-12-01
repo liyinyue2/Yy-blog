@@ -5,7 +5,7 @@
 - 无计划项目返回 None，不抛异常
 - 偏差天数落在 1-30，且不为 0（有差异时）
 - 提案：含前后对比、生成后业务数据零变更、无差异时拒绝生成
-- 应用：单事务生效、重复应用被拦、外部改动后整笔回滚、reject 后不可应用
+- 应用：逐条生效、重复应用被拦、外部改动条目记为失败但不影响其他条目、reject 后不可应用
 - 提醒：首次扫描落库、重复扫描去重、dismiss 后同窗口不复活、不同项目互不干扰
 - 三个工具：结构正确、写工具标记 requires_confirmation、结果长度受控
 
@@ -142,16 +142,16 @@ def main():
           moved and all(after[t] > before[t] for t in moved), str(after))
     check("⑯-2 未在提案内的任务不受影响",
           all(after[t] == before[t] for t in before if t not in moved), str(after))
-    check("⑰ 状态置 applied",
+    check("⑰ 状态置 succeeded（P2.6 起终态由 applied 改为 succeeded）",
           db.conn().execute("SELECT status FROM workspace.plan_adjustments WHERE id=?",
-                            (adj_id,)).fetchone()["status"] == "applied")
+                            (adj_id,)).fetchone()["status"] == "succeeded")
     try:
         adjust.apply_proposal(pid, adj_id, USER)
         check("⑱ 重复应用被拦", False, "未拦截")
     except ValueError:
         check("⑱ 重复应用被拦", True)
 
-    # 外部改动 → 整笔回滚：先把一条任务改回逾期，才能再生成提案
+    # 外部改动 → 该条记为失败，其余照常执行（P2.6：不再整笔回滚）
     db.conn().execute("UPDATE workspace.todos SET due=? WHERE id=?",
                       ((TODAY - timedelta(days=2)).isoformat(), tids[0]))
     db.conn().commit()
@@ -160,21 +160,25 @@ def main():
     db.conn().execute("UPDATE workspace.todos SET due='2099-01-01' WHERE id=?", (t0,))
     db.conn().commit()
     snapshot = dues(pid)
-    try:
-        adjust.apply_proposal(pid, res2["adjustment_id"], USER)
-        check("⑲ 数据被改动时拒绝应用", False, "未拒绝")
-    except ValueError as exc:
-        check("⑲ 数据被改动时拒绝应用", "重新生成" in str(exc), str(exc)[:60])
-    check("⑳ 拒绝后整笔回滚（其他条目未改）", dues(pid) == snapshot)
-    check("㉑ 回滚后状态仍为 proposed",
+    out2 = adjust.apply_proposal(pid, res2["adjustment_id"], USER)
+    check("⑲ 外部改动被识别为失败条目",
+          out2["status"] in ("failed", "partial") and out2["counts"]["failed"] == 1
+          and "已被改为" in (out2["failed"][0]["error"] if out2["failed"] else ""),
+          str(out2)[:160])
+    check("⑳ 失败条目不动数据（且不回滚其他条目）", dues(pid) == snapshot, str(dues(pid)))
+    check("㉑ 失败记录可重试（不再停留在 proposed）",
           db.conn().execute("SELECT status FROM workspace.plan_adjustments WHERE id=?",
-                            (res2["adjustment_id"],)).fetchone()["status"] == "proposed")
+                            (res2["adjustment_id"],)).fetchone()["status"] != "proposed")
 
     print("\n【四】拒绝与无差异")
-    rej = adjust.reject_proposal(pid, res2["adjustment_id"], USER)
+    db.conn().execute("UPDATE workspace.todos SET due=? WHERE id=?",
+                      ((TODAY - timedelta(days=2)).isoformat(), t0))
+    db.conn().commit()
+    res3 = adjust.build_proposal(pid)
+    rej = adjust.reject_proposal(pid, res3["adjustment_id"], USER)
     check("㉒ 拒绝成功", rej["status"] == "rejected")
     try:
-        adjust.apply_proposal(pid, res2["adjustment_id"], USER)
+        adjust.apply_proposal(pid, res3["adjustment_id"], USER)
         check("㉓ 拒绝后不可应用", False, "未拦截")
     except ValueError:
         check("㉓ 拒绝后不可应用", True)

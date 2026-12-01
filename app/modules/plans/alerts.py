@@ -22,14 +22,21 @@ LEVEL_ORDER = {"high": 0, "medium": 1, "info": 2}
 
 
 def _window(kind: str, gap: dict, today: date) -> str:
-    """同一条风险在多长时间内只提醒一次。"""
+    """同一条风险在多长时间内只提醒一次。
+
+    约定：与"某一天"强相关的按天，与"某个阶段/某一天的具体堆积"绑定的跟实体走，
+    属于计划整体状态的按 ISO 周——否则同一状况每扫一次就提醒一次。
+    """
     ev = gap.get("evidence") or {}
     if kind in ("phase_stalled", "next_phase_soon"):
         return f"phase{ev.get('phase_id') or 0}"
-    if kind == "plan_lagging":
+    if kind == "load_spike":
+        # 堆积是按某一天定义的，换一天就是新的风险，必须进窗口
+        return f"day{ev.get('date') or today.isoformat()}"
+    if kind in ("plan_lagging", "task_stale", "high_priority_backlog"):
         iso = today.isocalendar()
-        return f"{iso[0]}W{iso[1]:02d}"          # 每周最多提醒一次进度落后
-    return today.isoformat()                      # 逾期按天提醒
+        return f"{iso[0]}W{iso[1]:02d}"          # 计划整体状态：每周最多提醒一次
+    return today.isoformat()                      # 逾期 / 临近到期：按天提醒
 
 
 def _dedup_key(project_id: int, kind: str, window: str) -> str:

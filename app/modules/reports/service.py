@@ -5,8 +5,9 @@
 | 指标 | 来源 | 条件 |
 |---|---|---|
 | 本周新增任务 | `workspace.todos.created_at` | `substr(created_at,1,10) BETWEEN week_start AND week_end` |
+| 本周完成 | `workspace.todos.completed_at` | `done = 1 AND substr(completed_at,1,10) BETWEEN week_start AND week_end` |
 | 本周到期任务 | `workspace.todos.due` | `due BETWEEN week_start AND week_end` |
-| 本周按期完成 | 同上 + `done` | `due IN week AND done = 1` |
+| 本周按期完成（对比口径） | 同上 + `done` | `due IN week AND done = 1` |
 | 本周逾期未完成 | 同上 + `done` + `due` | `due IN week AND done = 0 AND due < as_of` |
 | 累计逾期 | `workspace.todos.due/done` | `done = 0 AND due <> '' AND due < today` |
 | 专注时长 | `pomodoro_sessions.minutes` | `completed = 1 AND substr(started_at,1,10) BETWEEN week_start AND week_end` |
@@ -15,9 +16,9 @@
 `as_of = min(today, week_end)`：当前周看"截至今天"，历史周看"到那周末"，
 这样重算历史周不会因为"今天又过了一周"而数字漂移。
 
-已知缺陷（写进遗留问题，不在本阶段改表）：`workspace.todos` 没有 `completed_at`，
-所以"本周完成了几项"无法按完成时间统计，只能用"截止日期落在本周且已完成"近似，
-并在返回的 `caveats` 里如实标注。
+P2.6 起「本周完成」以 `completed_at` 为准；`completed_by_due` 保留旧的
+「截止日落在本周且已完成」口径用于对比，`due_done` 作为其兼容别名继续返回。
+历史 `done=1` 行的 `completed_at` 在迁移中按 due→created_at 回填，属估算值。
 """
 import json
 from datetime import date, datetime, timedelta
@@ -30,7 +31,9 @@ PLAN_LIMIT = 5              # 计划表现最多列 5 个，避免结果膨胀
 ADVICE_LIMIT = 4
 
 CAVEATS = [
-    "todos 无 completed_at：完成数以「截止日期落在本周且已完成」统计，非真实完成时间。",
+    "completed_at 为 P2.6 新增字段；历史 done=1 行按 due→created_at 回填，属估算值。",
+    "本周完成数以 completed_at 落在本周统计；completed_by_due（due_done 别名）"
+    "保留旧的截止日口径，仅用于对比。",
     "past 周重算按 as_of=min(today, week_end) 判定逾期，历史周不会随时间漂移。",
 ]
 
@@ -64,6 +67,11 @@ def _tasks(conn, week_start: str, week_end: str, today: str) -> dict:
         "       COALESCE(SUM(CASE WHEN done = 1 THEN 1 ELSE 0 END), 0) AS done"
         " FROM workspace.todos WHERE substr(created_at, 1, 10) BETWEEN ? AND ?",
         (week_start, week_end)).fetchone()
+    completed = conn.execute(
+        "SELECT COUNT(*) AS n FROM workspace.todos"
+        " WHERE done = 1 AND completed_at <> ''"
+        "   AND substr(completed_at, 1, 10) BETWEEN ? AND ?",
+        (week_start, week_end)).fetchone()
     due = conn.execute(
         "SELECT COUNT(*) AS n,"
         "       COALESCE(SUM(CASE WHEN done = 1 THEN 1 ELSE 0 END), 0) AS done,"
@@ -82,8 +90,10 @@ def _tasks(conn, week_start: str, week_end: str, today: str) -> dict:
         "as_of": as_of,
         "created": created["n"] or 0,
         "created_done": created["done"] or 0,
+        "completed": completed["n"] or 0,
+        "completed_by_due": due_done,
         "due": due_n,
-        "due_done": due_done,
+        "due_done": due_done,          # 兼容旧调用/前端；等价于 completed_by_due
         "due_open": max(0, due_n - due_done),
         "due_overdue": due["overdue"] or 0,
         "completion_rate": int(round(due_done / due_n * 100)) if due_n else 0,
@@ -217,9 +227,10 @@ def build_advice(tasks: dict, focus: dict, plans: list[dict]) -> list[dict]:
 
 def build_summary(week_start: str, week_end: str, tasks: dict, focus: dict,
                   advice: list[dict]) -> str:
-    head = (f"{week_start}~{week_end}：到期 {tasks['due']} 项 / 完成 {tasks['due_done']} 项"
-            f"（{tasks['completion_rate']}%），逾期 {tasks['due_overdue']} 项，"
-            f"新增 {tasks['created']} 项；专注 {focus['minutes']} 分钟 / {focus['sessions']} 次。")
+    head = (f"{week_start}~{week_end}：到期 {tasks['due']} 项 / 完成 {tasks['completed']} 项"
+            f"（按期 {tasks['completed_by_due']} 项，{tasks['completion_rate']}%），"
+            f"逾期 {tasks['due_overdue']} 项，新增 {tasks['created']} 项；"
+            f"专注 {focus['minutes']} 分钟 / {focus['sessions']} 次。")
     return head + (" 首要建议：" + advice[0]["text"] if advice else "")
 
 

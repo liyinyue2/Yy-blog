@@ -27,8 +27,12 @@ _scheduler_task: asyncio.Task | None = None
 
 
 class AdjustmentRequest(BaseModel):
+    kind: str = Field(default="reschedule",
+                      description="reschedule / split / rebalance / reprioritize")
     shift_days: int = Field(default=0, ge=0, le=30,
-                            description="顺延天数；0 表示按偏差自动推算")
+                            description="顺延天数；0 表示按偏差自动推算（仅 reschedule）")
+    task_id: int = Field(default=0, ge=0,
+                         description="拆分目标任务；0 表示自动挑选最该拆的一条（仅 split）")
 
 
 # ---------------- 风险提醒 ----------------
@@ -116,12 +120,22 @@ def list_adjustments(project_id: int, status: str = "", limit: int = 20,
 
 
 @router.post("/{project_id}/adjustments")
-def create_adjustment(project_id: int, body: AdjustmentRequest,
+def create_adjustment(project_id: int, body: AdjustmentRequest | None = None,
                       user: dict = Depends(require_admin)):
+    body = body or AdjustmentRequest()
     try:
-        return adjust.build_proposal(project_id, "reschedule", body.shift_days)
+        return adjust.build_proposal(project_id, body.kind, body.shift_days, body.task_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.get("/{project_id}/adjustments/{adjustment_id}")
+def get_adjustment(project_id: int, adjustment_id: int,
+                   user: dict = Depends(require_admin)):
+    try:
+        return adjust.get_adjustment(project_id, adjustment_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
 
 
 @router.post("/{project_id}/adjustments/{adjustment_id}/apply")
@@ -129,6 +143,16 @@ def apply_adjustment(project_id: int, adjustment_id: int,
                      user: dict = Depends(require_admin)):
     try:
         return adjust.apply_proposal(project_id, adjustment_id, user)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.post("/{project_id}/adjustments/{adjustment_id}/retry")
+def retry_adjustment(project_id: int, adjustment_id: int,
+                     user: dict = Depends(require_admin)):
+    """只重跑失败条目；已成功的不会重复执行。"""
+    try:
+        return adjust.retry_proposal(project_id, adjustment_id, user)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 

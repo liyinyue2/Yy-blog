@@ -301,6 +301,36 @@ def _ensure_todo_fields(conn) -> None:
         conn.execute("ALTER TABLE workspace.todos ADD COLUMN project_id INTEGER NOT NULL DEFAULT 0")
 
 
+def _ensure_todo_completed_at(conn) -> int:
+    """P2.6：todos.completed_at 字段与历史回填（启动自愈，幂等）。
+
+    背景：周报原先只能用「due 落本周且 done=1」近似完成数，提前完成的任务
+    会被算到应完成的那一周，延后完成的任务会被算到更早的周。
+
+    回填规则（只在值为空时执行，已有值不覆盖）：
+    - done=1 且 completed_at='' → due；due 为空再用 created_at；
+    - done=0 且有值 → 清空，保证「未完成 ⇒ 无完成时间」的不变量。
+
+    返回本次回填的 done=1 行数，供迁移验证/报告使用；run() 不依赖返回值。
+    """
+    cols = {r[1] for r in conn.execute("PRAGMA workspace.table_info(todos)")}
+    if "completed_at" not in cols:
+        conn.execute(
+            "ALTER TABLE workspace.todos ADD COLUMN completed_at TEXT NOT NULL DEFAULT ''"
+        )
+    cur = conn.execute(
+        "UPDATE workspace.todos SET completed_at = CASE"
+        " WHEN due <> '' THEN due ELSE created_at END"
+        " WHERE done = 1 AND completed_at = ''"
+    )
+    backfilled = max(0, cur.rowcount or 0)
+    conn.execute(
+        "UPDATE workspace.todos SET completed_at = ''"
+        " WHERE done = 0 AND completed_at <> ''"
+    )
+    return backfilled
+
+
 def _ensure_focus_links(conn) -> None:
     """v4.6：番茄钟与待办/项目的关系字段，启动自愈。
 
@@ -532,6 +562,7 @@ def run(quiet: bool = False) -> None:
     _ensure_message_status(conn)
     _ensure_article_kind(conn)
     _ensure_todo_fields(conn)
+    _ensure_todo_completed_at(conn)
     _ensure_focus_links(conn)
     _ensure_file_starred(conn)
     _ensure_ai_agent_schema(conn)

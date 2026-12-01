@@ -130,10 +130,13 @@ def create_todo(content: str, due: str = "", priority: int = 0, done: bool = Fal
     due = validate_due(due)
     project_id = validate_project(project_id)
     conn = db.conn()
+    stamp = now()
     cur = conn.execute(
-        "INSERT INTO workspace.todos (content, done, due, priority, project_id, created_at)"
-        " VALUES (?,?,?,?,?,?)",
-        (content, 1 if done else 0, due, int(priority), project_id, now()))
+        "INSERT INTO workspace.todos"
+        " (content, done, due, priority, project_id, created_at, completed_at)"
+        " VALUES (?,?,?,?,?,?,?)",
+        (content, 1 if done else 0, due, int(priority), project_id, stamp,
+         stamp if done else ""))
     if commit:
         conn.commit()
     audit_log("todo-create", f"id={cur.lastrowid} project={project_id} via={source}",
@@ -150,9 +153,26 @@ def update_todo(tid: int, content: str, done: bool, due: str, priority: int,
     due = validate_due(due)
     project_id = validate_project(project_id)
     conn = db.conn()
+    old = conn.execute(
+        "SELECT done, completed_at FROM workspace.todos WHERE id = ?", (tid,)).fetchone()
+    if old is None:
+        return False
+
+    new_done = 1 if done else 0
+    completed_at = old["completed_at"] or ""
+    if new_done:
+        # 0→1 才写当前时间；重复标记完成保留原值，避免每次编辑都重置完成时间。
+        # 历史行若 done=1 但值为空（例如迁移前直接写入），此处补一次。
+        if not old["done"] or not completed_at:
+            completed_at = now()
+    else:
+        completed_at = ""
+
     cur = conn.execute(
-        "UPDATE workspace.todos SET content=?, done=?, due=?, priority=?, project_id=? WHERE id=?",
-        (content, 1 if done else 0, due, int(priority), project_id, tid))
+        "UPDATE workspace.todos"
+        " SET content=?, done=?, due=?, priority=?, project_id=?, completed_at=?"
+        " WHERE id=?",
+        (content, new_done, due, int(priority), project_id, completed_at, tid))
     conn.commit()
     if cur.rowcount == 0:
         return False
