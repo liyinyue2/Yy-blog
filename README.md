@@ -1,4 +1,4 @@
-# Y's Space · v4.4.4 + AI P2.5
+# Y's Space · v5.0.0
 
 个人博客与个人数字空间合一的单站：公开面只负责展示，`/space` 负责使用与管理。
 后端 FastAPI 模块化单体 + SQLite；前端 Vue 3 + Vite，无 UI 库，玻璃材质自绘。
@@ -131,4 +131,4 @@ docker compose exec app python -m app.scripts.init_admin
 
 ## 版本
 
-当前 `4.4.4`（见 `VERSION` 与 `CHANGELOG.md`），AI 能力至 P2.5 + 稳定性硬化。
+当前 `5.0.0`（见 `VERSION` 与 `CHANGELOG.md`）：AI 能力至 P3.0 主动陪伴，/space 全面液态玻璃 UI，并完成一轮冗余代码审计清理。

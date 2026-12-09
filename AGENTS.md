@@ -1,8 +1,8 @@
 # AGENTS.md — 给接手 Agent 的入口契约
 
 > 任何 AI Agent（WorkBuddy / Claude Code / Codex / Cursor 等）在改动本项目前，**必须先读完本文件**。
-> 项目根目录：`G:\Yy-blog`，远端：`github.com/liyinyue2/Yy-blog`，当前分支 `main`，版本 `4.4.4 + AI P2.4`。
-> 最后更新：2026-12-01。
+> 项目根目录：`G:\Yy-blog`，远端：`github.com/liyinyue2/Yy-blog`，当前分支 `main`，版本 `5.0.0`。
+> 最后更新：2026-12-09。
 
 ---
 
@@ -262,18 +262,14 @@ fix/<问题>           缺陷修复
 
 ---
 
-## 9. 当前状态（2026-12-01）
+## 9. 当前状态（2026-12-09，v5.0.0）
 
-- **已完成**：v4.4.4 全量审计 → AI P0（只读 Agent）→ P0.5（配置中心/Engine/工具/前端整合）→ P1（写入 + 确认）→ P2.1（结构化计划）→ P2.2（只读核查）→ P2.3（分页 + 写入统计 + 优先级）→ P2.4（阶段持久化 + 进度跟踪）
-- **工具矩阵**：注册 16（只读 9 / 写入 7），暴露 13（受 `.env` allowlist 控制）
-- **测试**：12 套，全绿；`npm run build` 通过
-- **git**：`b885a7c` 已推 `main`，工作区干净
+- **已完成**：v4.4.4 全量审计 → AI P0 → P0.5 → P1 → P2.1 → P2.2 → P2.3 → P2.4 → P2.5（计划动态调整与风险预警）→ P2.6（决策补强：七态调整状态机、AI 分析与规则兜底）→ P3.0（主动陪伴助手）→ /space 液态玻璃 UI 统一（vue-bits GlassSurface，规范见 `docs/UI-液态玻璃按钮标签规范.md`）→ 冗余代码审计清理（`docs/审计-2026-12-09-冗余代码清理.md`）
+- **工具矩阵**：注册 18 / 暴露 18（受 `AGENT_TOOL_ALLOWLIST` 控制，`.env.example` 已同步）
+- **测试**：进程内 28 套 + HTTP e2e 5 套全绿；`npm run build` 通过
+- **git**：`v5.0.0` tag 已推 `main`；工作区仅剩 `.wb-work/` 残留（未跟踪、不入库）
 - **待办（按优先级）**
-  1. `.env.example` 未同步新工具，新克隆仓库会踩 allowlist 坑
-  2. `ai_tool_calls.result_json` 按 400 字符预截断，审计看不到完整返回
-  3. offset 分页在并发写入下可能重复一条，建议改 id 游标
-  4. `todos.priority` 无 `CHECK(0-2)` 约束
-  5. `plan_phases` 无物理外键，删除项目不级联清理
-  6. 计划详情页只读，勾选任务需跳待办页
-  7. 阶段批量调期无入口，只能逐条 `update_todo`
-  8. Docker 实际构建未验证；多浏览器玻璃效果未复验
+  1. 计划详情页只读，勾选任务需跳待办页；阶段批量调期无入口
+  2. Docker 实际构建未验证；多浏览器玻璃效果未复验
+  3. `frontend/dist` 累积历史 hash 产物未清理；`.wb-work/` 未进 `.gitignore`
+  4. `app/main.py` OpenAPI `version="2.0"` 与产品版本线不同步（仅记录，未改）
