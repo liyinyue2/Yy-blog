@@ -13,6 +13,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { api, errOf } from '../../api/client'
 import { confirmAsk } from '../../composables/useConfirm'
+import GlassButton from '../../components/vue-bits/GlassButton.vue'
 
 const cfg = ref(null)
 const state = ref('loading')
@@ -49,20 +50,35 @@ const status = computed(() => {
 })
 
 const keyHint = computed(() => {
-  if (!cfg.value?.has_key) return '未配置密钥'
+  /* 表单编辑的是「已保存配置」，所以密钥提示也取已存值，
+     否则停用态下会显示"未配置密钥"，让人以为密钥丢了 */
+  const has = cfg.value?.saved ? cfg.value.saved.has_key : cfg.value?.has_key
+  if (!has) return '未配置密钥'
   return '已配置密钥（不显示原文，留空表示保持不变）'
 })
+
+/* 已保存但未启用：库里有一套配置，线上生效的却是环境变量。
+   必须显式说清楚，否则用户会以为"保存了却没生效/配置丢了"。 */
+const savedInactive = computed(() => !!cfg.value?.saved && !cfg.value?.enabled)
+
+/** 表单回填一律取「已保存值」，不能取生效值——
+ *  未启用时生效值是 .env 兜底，回填后用户看到的不是自己填的内容，
+ *  再点保存就会把兜底值写回库，把真实配置覆盖掉。 */
+const formOf = data => {
+  const s = data?.saved || data || {}
+  return {
+    service_type: s.service_type || 'openai',
+    base_url: s.base_url || '',
+    model: s.model || '',
+    timeout: s.timeout || 60,
+  }
+}
 
 const load = async () => {
   const r = await api('/api/space/ai/config')
   if (!r.ok) { state.value = 'error'; return }
   cfg.value = r.data
-  form.value = {
-    service_type: r.data.service_type || 'openai',
-    base_url: r.data.base_url || '',
-    model: r.data.model || '',
-    timeout: r.data.timeout || 60,
-  }
+  form.value = formOf(r.data)
   apiKey.value = ''
   clearKey.value = false
   initial.value = snap()
@@ -119,18 +135,15 @@ const save = async mode => {
   cfg.value = r.data
   apiKey.value = ''
   clearKey.value = false
-  form.value = {
-    service_type: r.data.service_type || 'openai',
-    base_url: r.data.base_url || '',
-    model: r.data.model || '',
-    timeout: r.data.timeout || 60,
-  }
+  form.value = formOf(r.data)
   initial.value = snap()
   note.value = mode === 'enable'
     ? '已保存并启用，AI 对话立即使用新配置。'
     : mode === 'disable'
-      ? '已停用，AI 对话回退到环境变量默认配置。'
-      : (r.data.enabled ? '已保存，保持启用状态。' : '已保存（当前未启用）。')
+      ? '已停用，配置仍完整保留；AI 对话回退到环境变量默认值。'
+      : (r.data.enabled
+          ? '已保存，保持启用状态，AI 对话立即使用新配置。'
+          : '已保存。当前未启用，AI 对话仍使用环境变量配置。')
   noteTone.value = 'ok'
 }
 
@@ -256,8 +269,21 @@ onMounted(load)
       </div>
 
       <!-- 2. 模型服务配置 -->
-      <form class="card set-group" @submit.prevent="save(true)">
+      <form class="card set-group" @submit.prevent="save('save')">
         <h3>模型服务</h3>
+
+        <div v-if="savedInactive" class="save-banner">
+          <p class="save-banner-main">
+            这份配置已保存（{{ cfg.saved.model || '未命名模型' }} @ {{ cfg.saved.base_url }}），
+            但当前处于<strong>未启用</strong>状态，AI 对话实际使用的是环境变量：
+            <code>{{ cfg.model || '未设置模型' }} @ {{ cfg.base_url || '未设置地址' }}</code>
+          </p>
+          <GlassButton class="ai-enable" :width="124" :height="28" :radius="9" :disabled="!!busy"
+                       @click="save('enable')">
+            {{ busy === 'save-on' ? '启用中…' : '启用这份配置' }}
+          </GlassButton>
+        </div>
+
         <div class="form-grid">
           <div class="field short">
             <label>服务类型</label>
@@ -280,9 +306,9 @@ onMounted(load)
             <label>模型名称</label>
             <div class="with-btn">
               <input v-model="form.model" list="ai-models" placeholder="Qwen2.5-7B-Instruct" maxlength="120" />
-              <button type="button" class="g-btn--sm" :disabled="!!busy" @click="fetchModels">
+              <GlassButton class="ai-fetch" :width="124" :height="28" :radius="9" :disabled="!!busy" @click="fetchModels">
                 {{ busy === 'models' ? '获取中…' : '获取模型列表' }}
-              </button>
+              </GlassButton>
             </div>
             <span class="hint">
               可直接输入，也可从列表选择。
@@ -308,17 +334,17 @@ onMounted(load)
         </div>
 
         <div class="set-foot">
-          <button type="button" class="g-btn--sm" :disabled="!!busy" @click="save('save')">
+          <GlassButton class="ai-save" :width="88" :height="28" :radius="9" :disabled="!!busy" @click="save('save')">
             {{ busy === 'save' ? '保存中…' : '保存配置' }}
-          </button>
-          <button type="button" class="g-btn--sm g-btn--primary" :disabled="!!busy" @click="save('enable')">
+          </GlassButton>
+          <GlassButton class="ai-save-on" :width="108" :height="28" :radius="9" :disabled="!!busy" @click="save('enable')">
             {{ busy === 'save-on' ? '保存中…' : '保存并启用' }}
-          </button>
-          <button v-if="cfg.enabled" type="button" class="g-btn--sm" :disabled="!!busy" @click="save('disable')">
+          </GlassButton>
+          <GlassButton v-if="cfg.enabled" class="ai-disable" :width="76" :height="28" :radius="9" :disabled="!!busy" @click="save('disable')">
             {{ busy === 'save-off' ? '停用中…' : '停用' }}
-          </button>
-          <button type="button" class="g-btn--sm" :disabled="!!busy" @click="testAll">测试当前配置</button>
-          <button type="button" class="g-btn--sm" :disabled="!!busy" @click="resetEnv">恢复环境变量默认</button>
+          </GlassButton>
+          <GlassButton class="ai-test-all" :width="124" :height="28" :radius="9" :disabled="!!busy" @click="testAll">测试当前配置</GlassButton>
+          <GlassButton class="ai-reset" :width="160" :height="28" :radius="9" :disabled="!!busy" @click="resetEnv">恢复环境变量默认</GlassButton>
           <span class="foot-note" :class="noteTone === 'bad' ? 'bad-text' : noteTone === 'ok' ? 'ok-text' : ''">
             {{ note }}
           </span>
@@ -329,9 +355,9 @@ onMounted(load)
       <div class="card set-group">
         <div class="card-head">
           <h3>模型测试</h3>
-          <button type="button" class="g-btn--sm" :disabled="!!busy" @click="testAll">
+          <GlassButton class="ai-test-seq" :width="124" :height="28" :radius="9" :disabled="!!busy" @click="testAll">
             {{ busy ? '测试中…' : '依次测试全部' }}
-          </button>
+          </GlassButton>
         </div>
 
         <div class="test-list">
@@ -344,9 +370,9 @@ onMounted(load)
               </span>
               <span v-else class="status-chip sm muted">未测试</span>
             </div>
-            <button type="button" class="g-btn--sm" :disabled="!!busy" @click="runTest(k)">
+            <GlassButton class="ai-test-one" plain :width="88" :height="28" :radius="9" :disabled="!!busy" @click="runTest(k)">
               {{ busy === k ? '测试中…' : '单独测试' }}
-            </button>
+            </GlassButton>
             <p v-if="results[k]" class="test-detail" :class="results[k].ok ? '' : 'bad-text'">
               {{ results[k].message }}
               <span v-if="results[k].detail?.finish_reason" class="dim">
@@ -401,7 +427,31 @@ onMounted(load)
 .checkbox { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ai-muted); white-space: nowrap; }
 .inline-warn {
   margin: 2px 0 0; padding: 7px 10px; border-radius: 10px; font-size: 12px; line-height: 1.5;
-  color: #8a5a00; background: rgba(255, 176, 32, .12); border: 1px solid rgba(255, 176, 32, .45);
+  /* 警示色一律走 --ai-warn（ai-center.css 定义），文字混 ink 保证深浅两套主题都读得清 */
+  color: color-mix(in srgb, var(--ai-warn) 62%, var(--ink));
+  background: color-mix(in srgb, var(--ai-warn) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ai-warn) 40%, var(--hairline));
+}
+
+/* 已保存但未启用：必须把"库里有配置 / 生效的是别处"说清楚，
+   否则用户会以为保存失效或配置丢失 */
+.save-banner {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  margin: 10px 0 14px; padding: 10px 12px;
+  border-radius: var(--ai-r-md); flex-wrap: wrap;
+  background: color-mix(in srgb, var(--ai-warn) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ai-warn) 38%, var(--hairline));
+}
+.save-banner-main {
+  margin: 0; flex: 1 1 320px; min-width: 0;
+  font-size: 12.5px; line-height: 1.6;
+  color: color-mix(in srgb, var(--ai-warn) 62%, var(--ink));
+}
+.save-banner-main strong { font-weight: 600; }
+.save-banner-main code {
+  padding: 1px 5px; border-radius: 4px;
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  font-family: ui-monospace, Menlo, monospace; font-size: 11.5px; color: inherit;
 }
 
 /* 底部操作条：与上方字段用分隔线隔开，不再单独开销一张卡 */
@@ -424,7 +474,8 @@ onMounted(load)
 .test-row:first-child { border-top: 0; padding-top: 2px; }
 .test-main { grid-area: head; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .test-main b { font-size: 13px; font-weight: 500; }
-.test-row > button { grid-area: action; }
+/* vue-bits GlassButton 迁移（2026-12-08）：包裹层是 div，选择器从 > button 改指新类名 */
+.test-row > .ai-test-one { grid-area: action; }
 .test-detail { grid-area: detail; margin: 0; font-size: 12px; color: var(--ai-muted); word-break: break-word; }
 .test-foot { margin: 10px 0 0; }
 .dim { color: var(--ai-muted); opacity: .85; }
@@ -432,16 +483,23 @@ onMounted(load)
 .status-chip {
   display: inline-flex; align-items: center; gap: 6px;
   padding: 4px 10px; border-radius: 999px; font-size: 12px;
-  border: 1px solid var(--ai-border); background: #fff; color: var(--ai-muted);
+  border: 1px solid var(--hairline); background: var(--gbtn-bg); color: var(--ai-muted);
 }
 .status-chip.sm { padding: 1px 8px; font-size: 11px; }
 .status-chip.ok { border-color: color-mix(in srgb, var(--ai-ok) 45%, transparent); color: var(--ai-ok); }
 .status-chip.bad { border-color: color-mix(in srgb, var(--ai-danger) 45%, transparent); color: var(--ai-danger); }
-.status-chip.warn { border-color: color-mix(in srgb, #ffb020 55%, transparent); color: #9a6400; }
+.status-chip.warn {
+  border-color: color-mix(in srgb, var(--ai-warn) 55%, transparent);
+  color: color-mix(in srgb, var(--ai-warn) 62%, var(--ink));
+}
 .status-chip.muted { opacity: .7; }
 
 @media (max-width: 720px) {
   .form-grid { grid-template-columns: 1fr; }
   .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* vue-bits GlassButton 迁移（2026-12-08）：玻璃外观由组件承担，scoped 补墨色 */
+.ai-enable :deep(.gs-btn),
+.ai-save-on :deep(.gs-btn) { color: #dbe7ff; font-weight: 500; }
 </style>

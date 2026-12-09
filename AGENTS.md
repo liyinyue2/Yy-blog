@@ -10,7 +10,7 @@
 
 个人博客 + 个人数字空间合一的单站。公开面只读展示，`/space` 负责使用与管理。后端 FastAPI 模块化单体 + SQLite 三库；前端 Vue 3 + Vite，玻璃材质自绘，无 UI 库。
 
-**读完这四份，你就具备动手条件：**
+**读完这五份，你就具备动手条件：**
 
 | 文档 | 作用 |
 |---|---|
@@ -18,6 +18,7 @@
 | `docs/AI系统架构.md` | AI 分层：配置中心 / Engine / Registry / Executor / Guard / Context / SSE |
 | `docs/P2.4-计划持久化与进度跟踪.md` | 最近的架构变更（阶段表、进度口径、回填迁移） |
 | 本文件第 6 节 | 已知坑清单，**跳过它大概率会重复别人踩过的错误** |
+| `docs/UI-液态玻璃按钮标签规范.md` | /space 按钮与标签组件规范（2026-12-08 固定、12-09 永久保存；新增按钮/标签必须照此） |
 
 ---
 
@@ -40,13 +41,13 @@
 ./scripts/dev.sh stop        # 只停属于本端口的 uvicorn
 
 # 手动启动（等同 dev.sh start，但不写 PID、不做归属校验）
-.venv/Scripts/python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 3002
+.venv/Scripts/python.exe -m uvicorn app.main:app --host 0.0.0.0 --port 3002
 
 # 前端（改完必须重建，3002 直接托管 frontend/dist）
 cd frontend && npm run build
 
 # 管理入口
-http://127.0.0.1:3002/space   admin / admin（仅本地开发）
+http://<本机局域网IP>:3002/space   admin / admin（已暴露到局域网，上线/共享前必须改密）
 ```
 
 > `scripts/dev.sh` 的安全规则：只在「该 PID 的命令行确实是 uvicorn 且 `--port` 匹配」时才停止，
@@ -195,6 +196,8 @@ frontend/src/
 | 9 | **测试跑了但连的是真实库** | 断言数对不上、数据被动过 | 检查 `DATABASE_DIR` 是否真的生效（`echo $DATABASE_DIR` / 启动日志） |
 | 10 | **P21 测试报缺环境变量** | `p21_e2e_test` 直接失败 | 需额外传 `P21_DB_DIR=C:/tmp/task-data` |
 | 11 | **`.venv` / `node_modules` 重建** | 以为换目录要重装 | 随目录移动可直接用，无需重建 |
+| 12 | **测试连真实库清空配置** | `test_ai_config.py` 曾未自隔离，连真实库 `reset_to_env()` 删掉 9 条 `ai_*` 配置 | 该测试现已自带 `mkdtemp` 隔离 + `_guard_real_database()`（`DATABASE_DIR` 落在 `data/` 内 exit 2）。**新增任何写库测试必须照抄**，且 `LOG_DIR/UPLOAD_DIR` 也要 `setdefault` 指走，否则审计写回仓库 `logs/audit.log` |
+| 13 | **`test_ai_config_api.py` 默认只读** | 不传开关时只跑只读用例，写入用例全部 SKIP | 需 `ALLOW_DESTRUCTIVE=1` 才全跑；指向 3002 会被拒绝（exit 2） |
 
 ---
 

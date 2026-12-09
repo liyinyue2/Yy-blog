@@ -1,5 +1,16 @@
 # 第三方资源
 
+## ReactDrops Bubble UI（soap-bubble）
+
+- 项目：https://reactdrops.dev/r/soap-bubble.json
+- 组件：Bubble UI（`soap-bubble`），ReactDrops Component License 1.0
+- 用途：个人数字空间「Bubble UI」页面（`/space/bubble`），源码位于
+  `frontend/src/components/soap-bubble/`；原注册表文件 9 个，未重写。
+- 许可：ReactDrops Component License 1.0；完整许可文本保留在每个源文件头部，
+  集成方未删除版权与许可声明。
+- 说明：仅对背板捕获增加 `skipFonts: true`（站点 CSP 不允许跨域读取 Google Fonts
+  的 cssRules），未改动材质、着色器或交互逻辑。
+
 ## OpenGlass UI（材质层）
 
 - 项目：https://github.com/moekoelueker/open-glass-ui

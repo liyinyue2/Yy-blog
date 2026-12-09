@@ -139,7 +139,7 @@ def effective() -> EffectiveConfig:
         # 数据库启用时，密钥以数据库为准：清空后就是"无密钥"，
         # 不再偷偷回落环境变量（否则用户点"清除密钥"会以为生效了，实际还在用旧的）。
         api_key = decrypt_secret(rows.get(K_KEY_ENC, ""))
-        timeout = int(rows.get(K_TIMEOUT) or settings.AI_TIMEOUT)
+        timeout = _timeout_of(rows)
         service = rows.get(K_SERVICE) or "openai"
         source = "db"
     else:
@@ -161,8 +161,43 @@ def effective() -> EffectiveConfig:
     )
 
 
+def _timeout_of(rows: dict) -> int:
+    try:
+        value = int(rows.get(K_TIMEOUT) or settings.AI_TIMEOUT)
+    except (TypeError, ValueError):
+        value = settings.AI_TIMEOUT
+    return max(MIN_TIMEOUT, min(value, MAX_TIMEOUT))
+
+
+def stored_view(rows: dict | None = None) -> dict | None:
+    """数据库里**已保存**的配置；从未保存过返回 None。
+
+    为什么要和 effective() 分开：
+      前端表单编辑的是"我保存过的值"，不是"此刻生效的值"。
+      未启用时 effective() 会回落到 .env（如 gpt-4o-mini @ api.openai.com），
+      若表单拿它回填，用户看到的就不是自己填的内容；
+      更糟的是下一次保存会把这份兜底值写进数据库，把真实配置覆盖掉——
+      历史上"改完一版就没了"正是这个链路。
+    """
+    rows = rows if rows is not None else _load()
+    if not rows:
+        return None
+    return {
+        "service_type": rows.get(K_SERVICE) or "openai",
+        "base_url": (rows.get(K_BASE) or "").strip(),
+        "model": (rows.get(K_MODEL) or "").strip(),
+        "timeout": _timeout_of(rows),
+        "enabled": is_enabled(rows),
+        "has_key": bool(rows.get(K_KEY_ENC)),
+    }
+
+
 def public_view() -> dict:
-    """给前端的配置视图：绝不含明文密钥。"""
+    """给前端的配置视图：绝不含明文密钥。
+
+    顶层字段是**当前生效值**（供"服务状态"展示）；`saved` 是**已保存值**
+    （供表单编辑）。两者在未启用时会不同，前端必须按用途分别取用。
+    """
     rows = _load()
     eff = effective()
     return {
@@ -174,6 +209,7 @@ def public_view() -> dict:
         "source": eff.source,
         "has_key": eff.has_key,
         "has_db_key": bool(rows.get(K_KEY_ENC)),
+        "saved": stored_view(rows),
         "key_master_ready": master_key_ready(),
         "last_test": {
             "at": rows.get(K_TEST_AT, ""),

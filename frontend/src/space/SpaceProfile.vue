@@ -3,6 +3,7 @@
 import { onMounted, ref } from 'vue'
 import { api, errOf } from '../api/client'
 import DataState from '../components/ui/DataState.vue'
+import GlassButton from '../components/vue-bits/GlassButton.vue'
 
 const form = ref({ about_intro: '', about_content: '', social_github: '', social_wechat: '', social_qq: '', social_douyin: '' })
 const state = ref('loading')
@@ -44,9 +45,10 @@ onMounted(load)
         <div class="field"><label for="p-content">正文（HTML，入库前服务端白名单清洗）</label>
           <textarea id="p-content" v-model="form.about_content" rows="8"></textarea></div>
         <div class="set-foot">
-          <button type="button" class="g-btn--sm g-btn--primary" :disabled="saving === 'about'" @click="save('about')">
+          <GlassButton class="pf-save" :width="72" :height="30" :radius="10"
+                       :disabled="saving === 'about'" @click="save('about')">
             {{ saving === 'about' ? '保存中…' : '保存' }}
-          </button>
+          </GlassButton>
           <span class="hint">{{ note.about }}</span>
         </div>
       </div>
@@ -60,12 +62,18 @@ onMounted(load)
           <div class="field"><label for="p-dy">抖音</label><input id="p-dy" v-model="form.social_douyin" /></div>
         </div>
         <div class="set-foot">
-          <button type="button" class="g-btn--sm g-btn--primary" :disabled="saving === 'social'" @click="save('social')">
+          <GlassButton class="pf-save" :width="72" :height="30" :radius="10"
+                       :disabled="saving === 'social'" @click="save('social')">
             {{ saving === 'social' ? '保存中…' : '保存' }}
-          </button>
+          </GlassButton>
           <span class="hint">{{ note.social }}</span>
         </div>
       </div>
     </DataState>
   </section>
 </template>
+
+<style scoped>
+/* vue-bits GlassSurface 迁移（2026-12-08）：玻璃外观由组件承担，scoped 补墨色 */
+.pf-save :deep(.gs-btn) { color: #dbe7ff; font-weight: 500; }
+</style>

@@ -7,6 +7,7 @@ import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { api, asList, errOf } from '../../api/client'
 import DataState from '../../components/ui/DataState.vue'
 import { confirmAsk } from '../../composables/useConfirm'
+import GlassButton from '../../components/vue-bits/GlassButton.vue'
 
 const rows = ref([])
 const state = ref('loading')
@@ -99,11 +100,17 @@ onBeforeUnmount(() => audio.value?.pause())
             </span>
           </div>
           <div class="row-ops">
-            <button type="button" class="g-btn--sm" @click="setVisibility(t)">{{ t.visibility === 'public' ? '转为私密' : '设为公开' }}</button>
-            <button type="button" class="danger g-btn--sm" @click="remove(t)">删除</button>
+            <GlassButton class="mus-vis" plain :width="88" :height="28" :radius="9" @click="setVisibility(t)">{{ t.visibility === 'public' ? '转为私密' : '设为公开' }}</GlassButton>
+            <GlassButton class="mus-del" plain :width="52" :height="28" :radius="9" @click="remove(t)">删除</GlassButton>
           </div>
         </li>
       </ul>
     </DataState>
   </section>
 </template>
+
+<style scoped>
+/* vue-bits GlassButton 迁移（2026-12-08）：玻璃外观由组件承担，scoped 补墨色 */
+/* 注：panel-head 的「上传音频」是 <label class="g-btn g-btn--primary"> 文件上传触发器，非原生 button，按任务范围保留原样 */
+.mus-del :deep(.gs-btn) { color: #fca5a5; }
+</style>

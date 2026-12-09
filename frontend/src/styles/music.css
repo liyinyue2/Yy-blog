@@ -64,7 +64,6 @@
 .ms-pl .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ms-pl .cnt { font-size: 11px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .ms-pl.is-on .cnt { color: var(--ink-2); }
-.ms-add { margin-top: 6px; color: var(--ink-3); }
 .ms-note { margin-top: auto; padding: 12px 12px 96px; font-size: 11px; line-height: 1.5; color: var(--ink-3); }
 
 /* ---------- 右栏 ---------- */

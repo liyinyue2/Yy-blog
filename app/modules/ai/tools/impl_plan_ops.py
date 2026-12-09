@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 
 from app.modules.ai.tools.impl_plan import _resolve
 from app.modules.ai.tools.registry import ToolSpec, registry
-from app.modules.plans import adjust, alerts, analysis
+from app.modules.plans import adjust, advice, alerts, analysis
 
 GAP_KEEP = 6          # 工具结果里最多列出的差异条数（完整清单走接口）
 TASK_ID_KEEP = 5
@@ -37,6 +37,10 @@ class PlanRisksArgs(BaseModel):
                             description="计划项目 ID；传 0 表示全部计划，或配合 name 匹配")
     name: str = Field(default="", max_length=80, description="计划名称关键词")
     limit: int = Field(default=10, ge=1, le=50, description="最多返回多少条风险")
+    include_advice: bool = Field(default=False,
+                                 description="是否附带 AI 处理建议摘要（需要调用模型，"
+                                             "通常 1-3 秒；模型不可用时为规则文案）。"
+                                             "默认关闭以节省时间与成本")
 
 
 def _gap_out(g: dict) -> dict:
@@ -102,13 +106,21 @@ def _risks(args: PlanRisksArgs) -> dict:
             raise ValueError(f"项目 {pid} 没有分阶段计划")
         items = [_gap_out(g) for g in data["gaps"]]
         existing = alerts.list_alerts(pid, "open", args.limit)
-        return {
+        out = {
             "project": {"id": pid, "name": data["name"]},
             "total": len(items),
             "items": items[:args.limit],
             "open_alert_counts": existing["open_counts"],
             "note": "风险等级 high/medium/info 由逾期数量、超期天数与落后百分点判定",
         }
+        # P2.6：可选附带 AI 处理建议。默认关闭，只有调用方显式要求才花这次调用；
+        # 建议文本只解释"怎么处理"，上面 items 里的数字仍是唯一数字来源。
+        if args.include_advice:
+            brief = advice.tool_brief(pid)
+            if brief:
+                out["advice"] = brief
+                out["note"] += "；advice 为处理建议（source=model 或 rule），数字以 items 为准"
+        return out
 
     existing = alerts.list_alerts(0, "open", args.limit)
     return {"project": None, "total": existing["total"],
@@ -144,7 +156,8 @@ def register_plan_ops_tools() -> None:
         registry.register(ToolSpec(
             name="get_plan_risks",
             description="查询计划风险清单（逾期/停滞/落后/即将进入下一阶段）及未处理提醒数量。"
-                        "回答'有哪些风险''需要我注意什么'时用。",
+                        "回答'有哪些风险''需要我注意什么'时用。"
+                        "需要额外的处理建议时把 include_advice 设为 true（会调用模型，稍慢）。",
             args_model=PlanRisksArgs,
             handler=_risks,
         ))

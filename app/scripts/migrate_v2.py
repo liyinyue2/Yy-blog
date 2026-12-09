@@ -538,6 +538,104 @@ def _ensure_todo_priority_check(conn) -> None:
         f"BEFORE UPDATE OF priority ON todos FOR EACH ROW {guard}")
 
 
+def _ensure_assistant_schema(conn) -> None:
+    """v5.0 P3.0：主动陪伴助手三张表（启动自愈，幂等）。
+
+    归属说明（与 `_ensure_agent_v2_schema` 同一取舍）：
+    - assistant_events / assistant_settings / assistant_memories 全部放 **blog 主库**，
+      因为 `user_id`（users）与周报（weekly_reports）都在主库；todos / plan_alerts
+      在 workspace 库，已 ATTACH，跨库查询可用 —— 事件表本身不 JOIN，只在
+      生成 payload 时由 service 层取数。
+
+    去重：`dedup_key` 部分唯一索引（`WHERE dedup_key <> ''`），与 `idx_alert_dedup`
+    同一手法。空键不参与去重，留给人工/调试写入；有键的行即使 dismiss 也仍占键，
+    所以"重启不复活、dismiss 不复活"是数据库层面的保证，不依赖内存。
+    """
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS assistant_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            kind TEXT NOT NULL,
+            scope TEXT NOT NULL DEFAULT 'global',
+            window TEXT NOT NULL DEFAULT '',
+            dedup_key TEXT NOT NULL DEFAULT '',
+            priority TEXT NOT NULL DEFAULT 'normal',
+            payload_json TEXT NOT NULL DEFAULT '{}',
+            text TEXT NOT NULL DEFAULT '',
+            text_source TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'new',
+            model TEXT NOT NULL DEFAULT '',
+            trace TEXT NOT NULL DEFAULT '',
+            model_calls INTEGER NOT NULL DEFAULT 0,
+            source_type TEXT NOT NULL DEFAULT '',
+            source_ref TEXT NOT NULL DEFAULT '',
+            not_before TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+            ready_at TEXT NOT NULL DEFAULT '',
+            seen_at TEXT NOT NULL DEFAULT '',
+            dismissed_at TEXT NOT NULL DEFAULT '',
+            expires_at TEXT NOT NULL DEFAULT ''
+        )"""
+    )
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_asst_event_dedup "
+                 "ON assistant_events(user_id, dedup_key) WHERE dedup_key <> ''")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_asst_event_inbox "
+                 "ON assistant_events(user_id, status, id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_asst_event_ready "
+                 "ON assistant_events(user_id, ready_at)")
+
+    # 每用户一行偏好；无行时按代码内默认值处理，**不预置行**（首次 PUT 才写）
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS assistant_settings (
+            user_id INTEGER PRIMARY KEY,
+            proactive_enabled INTEGER NOT NULL DEFAULT 1,
+            greeting_enabled INTEGER NOT NULL DEFAULT 1,
+            task_reminders INTEGER NOT NULL DEFAULT 1,
+            project_risk_reminders INTEGER NOT NULL DEFAULT 1,
+            completion_feedback INTEGER NOT NULL DEFAULT 1,
+            frequency TEXT NOT NULL DEFAULT 'normal',
+            dnd_start TEXT NOT NULL DEFAULT '23:00',
+            dnd_end TEXT NOT NULL DEFAULT '07:00',
+            show_bubble INTEGER NOT NULL DEFAULT 1,
+            reply_style TEXT NOT NULL DEFAULT 'concise',
+            updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+        )"""
+    )
+
+    # 记忆（P3.0 只建表与最小读取，写入在 S5）
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS assistant_memories (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            kind TEXT NOT NULL,
+            content TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending',
+            source TEXT NOT NULL DEFAULT 'user',
+            created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+        )"""
+    )
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_asst_memory_key "
+                 "ON assistant_memories(user_id, kind, content)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_asst_memory_user "
+                 "ON assistant_memories(user_id, status)")
+
+
+def _ensure_ai_message_origin(conn) -> None:
+    """v5.0 P3.0：给 ai_messages 增加 origin / event_id 两列（只加列，不重建表）。
+
+    **绝不改 `role`**：它有 CHECK 约束 (`user`/`assistant`)，改语义要重建表，
+    风险远大于收益。主动消息靠 `origin='proactive'` 区分，`event_id` 与
+    assistant_events 一一对应，避免同一条主动消息在对话流里重复渲染。
+    历史行 origin 留空字符串（= 旧版聊天消息，未知归属），不猜测、不回填。
+    """
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(ai_messages)")}
+    if "origin" not in cols:
+        conn.execute("ALTER TABLE ai_messages ADD COLUMN origin TEXT NOT NULL DEFAULT ''")
+    if "event_id" not in cols:
+        conn.execute("ALTER TABLE ai_messages ADD COLUMN event_id INTEGER NOT NULL DEFAULT 0")
+
+
 def run(quiet: bool = False) -> None:
     db.init()
     conn = db.conn()
@@ -570,6 +668,8 @@ def run(quiet: bool = False) -> None:
     _ensure_plan_schema(conn)
     _ensure_agent_v2_schema(conn)
     _ensure_todo_priority_check(conn)
+    _ensure_assistant_schema(conn)
+    _ensure_ai_message_origin(conn)
     for sql in INDEXES:
         conn.execute(sql)
     _seed(conn)

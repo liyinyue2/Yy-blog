@@ -7,14 +7,11 @@ from app.core.database import db
 from app.core.ratelimit import client_ip
 from app.core.sanitize import sanitize_html
 from app.core.security import require_admin
+from app.modules.blog import convert as doc_convert
+from app.modules.blog.models import BatchImportBody
 from app.modules.workspace import service as workspace_service
 
 router = APIRouter(prefix="/api/workspace", tags=["workspace"])
-
-TABLES = {"note": ("notes", ("title", "content")),
-          "todo": ("todos", ("content",)),
-          "bookmark": ("bookmarks", ("title", "url"))}
-
 
 class NoteBody(BaseModel):
     title: str = Field(default="", max_length=200)
@@ -34,30 +31,12 @@ class BookmarkBody(BaseModel):
     url: str = Field(min_length=1, max_length=2048)
 
 
-def _validate_table(kind: str) -> str:
-    if kind not in TABLES:
-        raise HTTPException(status_code=404, detail="未知资源类型")
-    return TABLES[kind][0]
-
-
 def _check_url(url: str) -> str:
     from urllib.parse import urlparse
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https"):
         raise HTTPException(status_code=400, detail="书签 URL 仅支持 http/https")
     return url
-
-
-def _validate_due(due: str) -> str:
-    from datetime import datetime
-    due = (due or "").strip()
-    if not due:
-        return ""
-    try:
-        datetime.strptime(due, "%Y-%m-%d")
-    except ValueError:
-        raise HTTPException(status_code=400, detail="due 需为 YYYY-MM-DD 格式或留空")
-    return due
 
 
 def _paginate(limit: int, offset: int) -> tuple[int, int]:
@@ -77,6 +56,42 @@ def create_note(body: NoteBody, request: Request, user: dict = Depends(require_a
     new_id = workspace_service.create_note(body.title, body.content,
                                            user=user, ip=client_ip(request))
     return {"ok": True, "id": new_id}
+
+
+@router.post("/notes/import")
+def import_notes(body: BatchImportBody, request: Request, user: dict = Depends(require_admin)):
+    """批量把 Word / PDF / Markdown / TXT 文件解析为私人笔记。
+
+    逐项处理：单个文件失败不影响其他文件，结果里逐条给出成功 id 或失败原因。
+    所有内容经 workspace_service.create_note → sanitize_html 白名单清洗后入库。
+    """
+    ip = client_ip(request)
+    results = []
+    for item in body.files:
+        filename = item.filename
+        try:
+            raw = doc_convert.decode_upload(filename, item.data)
+            title, content = doc_convert.parse_document(filename, raw)
+            stem = filename.rsplit(".", 1)[0].strip() or "未命名笔记"
+            title = (title or "").strip()[:200] or stem[:200]
+            if not content.strip():
+                raise HTTPException(status_code=400, detail="未能从文件中提取到文本内容")
+            nid = workspace_service.create_note(title, content, user=user, ip=ip,
+                                                source="batch-import")
+            results.append({"filename": filename, "ok": True, "id": nid, "title": title})
+        except HTTPException as exc:
+            results.append({"filename": filename, "ok": False, "error": exc.detail})
+        except ImportError:
+            results.append({"filename": filename, "ok": False,
+                            "error": "服务器未安装文档解析库"})
+        except Exception:
+            audit_log("note-import-error", filename[:160], ip, user=user["username"])
+            results.append({"filename": filename, "ok": False,
+                            "error": "文件解析失败，请确认文件未损坏后重试"})
+    ok_count = sum(1 for r in results if r["ok"])
+    audit_log("note-import", f"total={len(results)} ok={ok_count}", ip, user=user["username"])
+    return {"ok": True, "total": len(results), "created": ok_count,
+            "failed": len(results) - ok_count, "results": results}
 
 
 @router.put("/notes/{nid}")

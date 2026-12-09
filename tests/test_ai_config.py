@@ -3,19 +3,78 @@
 覆盖：环境变量回退、加密存储、空输入不清密钥、显式清除、URL/超时校验、
 启用开关、动态生效、主密钥变更后的容错、以及"接口永不返回明文密钥"。
 
-运行前请指定隔离库与主密钥：
-    DATABASE_DIR=C:/tmp/ai-cfg-test AI_CONFIG_ENCRYPTION_KEY=test-master-key-0123456789 \
-        .venv/Scripts/python.exe tests/test_ai_config.py
+⚠ 本用例会调用 reset_to_env()，即**删除库中全部 ai_* 配置**，所以它自带隔离：
+在 import 业务代码之前，把 DATABASE_DIR / LOG_DIR / UPLOAD_DIR 指到
+tempfile.mkdtemp() 的临时目录，并注入测试用主密钥与 env 兜底值。
+直接运行即可，不需要也不应该手动指定 DATABASE_DIR：
+    .venv/Scripts/python.exe tests/test_ai_config.py
+
+另有一道硬闸门（见 _guard_real_database）：解析最终生效的 DATABASE_DIR，
+若落在仓库 data/ 之内（含等于）立即打印错误并以退出码 2 终止，绝不继续执行。
+
+（事故背景：本文件早期只在文档里写"运行前请指定隔离库"，代码自身不设置，
+于是未带 DATABASE_DIR 运行时连上了 data/blog.db，reset_to_env() 删掉了真实库里
+9 个 ai_* 配置。文档约束不算约束，闸门才算。）
 """
 import os
 import sys
+import tempfile
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+REPO = Path(__file__).resolve().parents[1]
 
-from app.core.config import settings
-from app.core.database import db
-from app.modules.ai import config_store
+# ---------- 环境隔离：必须在 import app.core.* 之前完成 ----------
+# pydantic-settings 在 Settings() 实例化那一刻读环境，晚一步就来不及了。
+# 用 setdefault：外部显式给的 DATABASE_DIR 优先生效（它可能是刻意的隔离库），
+# 但紧接着的 _guard_real_database() 会硬性拒绝仓库 data/ —— 这样既不会偷偷改掉
+# 调用者的意图，也保证真实库永远碰不到。
+_TMP = Path(tempfile.mkdtemp(prefix="ai-cfg-"))
+os.environ.setdefault("DATABASE_DIR", str(_TMP / "data"))
+os.environ.setdefault("LOG_DIR", str(_TMP / "logs"))        # 否则审计写进仓库 logs/audit.log
+os.environ.setdefault("UPLOAD_DIR", str(_TMP / "uploads"))  # ensure_dirs() 会 mkdir
+os.environ["AI_BASE_URL"] = "http://env-host:8000/v1"   # 断言①⑰依赖可控的 env 兜底值
+os.environ["AI_MODEL"] = "env-model"
+os.environ["AI_API_KEY"] = "env-key"
+os.environ["AI_CONFIG_ENCRYPTION_KEY"] = "test-master-key-0123456789abcdef"
+
+sys.path.insert(0, str(REPO))
+
+from app.core.config import settings                        # noqa: E402
+from app.core.database import db                            # noqa: E402
+from app.modules.ai import config_store                     # noqa: E402
+
+
+# ---------- 硬闸门：真实库一律拒绝执行 ----------
+_REAL_DATA = (REPO / "data").resolve()
+
+
+def _resolve_variants(p: Path) -> list[Path]:
+    """把 DATABASE_DIR 解析成绝对路径。
+
+    业务代码按当前工作目录解析相对路径，而回归脚本通常在仓库根运行，
+    两种基准都要看一遍，避免"cwd 不同 → 闸门看不见真实库"。
+    """
+    out: list[Path] = []
+    for base in (Path.cwd(), REPO):
+        cand = (p if p.is_absolute() else base / p).resolve()
+        if cand not in out:
+            out.append(cand)
+    return out
+
+
+def _guard_real_database() -> None:
+    for cand in _resolve_variants(Path(settings.DATABASE_DIR)):
+        if cand == _REAL_DATA or _REAL_DATA in cand.parents:
+            print("拒绝执行：该用例会清空 AI 配置（reset_to_env 删除全部 ai_* 记录），"
+                  "必须在隔离库运行。")
+            print(f"  生效的 DATABASE_DIR = {settings.DATABASE_DIR}（解析为 {cand}）")
+            print(f"  真实库目录         = {_REAL_DATA}")
+            print("  处理：不要指定 DATABASE_DIR（本脚本会自动隔离到临时目录）；"
+                  "若要指定，请指向仓库 data/ 之外的临时目录。")
+            sys.exit(2)
+
+
+_guard_real_database()
 
 PLAIN = "sk-live-DO-NOT-LEAK-123456"
 passed = 0
@@ -142,8 +201,8 @@ def main():
     check("⑰ 重置后回退环境变量", view["source"] == "env" and view["model"] == "env-model"
           and not any(k.startswith("ai_") for k in db_rows()))
 
-    # 审计日志不含密钥
-    log = Path("logs/audit.log")
+    # 审计日志不含密钥（读本用例自己写的临时日志，不读仓库 logs/audit.log）
+    log = Path(settings.LOG_DIR) / "audit.log"
     if log.exists():
         text = log.read_text(encoding="utf-8", errors="replace")
         check("⑱ 审计日志不含明文密钥", PLAIN not in text and "another-master" not in text)

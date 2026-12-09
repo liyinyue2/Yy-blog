@@ -3,6 +3,7 @@
 import { onMounted, ref } from 'vue'
 import { api, asList, errOf } from '../api/client'
 import DataState from '../components/ui/DataState.vue'
+import GlassButton from '../components/vue-bits/GlassButton.vue'
 
 const rows = ref([])
 const state = ref('loading')
@@ -51,7 +52,8 @@ onMounted(load)
           <input id="b-url" v-model="url" placeholder="https://…" /></div>
       </div>
       <div class="set-foot">
-        <button type="submit" class="g-btn--sm g-btn--primary" :disabled="busy">{{ busy ? '添加中…' : '添加' }}</button>
+        <GlassButton type="submit" class="bm-add" :width="72" :height="30" :radius="10"
+                     :disabled="busy">{{ busy ? '添加中…' : '添加' }}</GlassButton>
         <span class="hint">{{ note }}</span>
       </div>
     </form>
@@ -64,10 +66,16 @@ onMounted(load)
             <span class="hint">{{ b.url }}</span>
           </div>
           <div class="row-ops">
-            <button type="button" class="danger g-btn--sm" @click="remove(b)">删除</button>
+            <GlassButton class="bm-del" plain :width="52" :height="26" :radius="8" @click="remove(b)">删除</GlassButton>
           </div>
         </li>
       </ul>
     </DataState>
   </section>
 </template>
+
+<style scoped>
+/* vue-bits GlassSurface 迁移（2026-12-08）：玻璃外观由组件承担，scoped 补墨色 */
+.bm-add :deep(.gs-btn) { color: #dbe7ff; font-weight: 500; }
+.bm-del :deep(.gs-btn) { color: #fca5a5; }
+</style>

@@ -4,6 +4,7 @@ import { ref, onMounted } from 'vue'
 import { api, asList, errOf } from '../../api/client'
 import DataState from '../../components/ui/DataState.vue'
 import { confirmAsk } from '../../composables/useConfirm'
+import GlassButton from '../../components/vue-bits/GlassButton.vue'
 
 const rows = ref([])
 const state = ref('loading')
@@ -55,8 +56,8 @@ onMounted(load)
       <input v-model="form.name" placeholder="名称" maxlength="80" />
       <input v-model="form.slug" placeholder="slug（留空按名称生成）" maxlength="100" />
       <input v-model="form.description" placeholder="描述（选填）" maxlength="400" />
-      <button type="submit" class="g-btn--sm g-btn--primary">{{ editing ? '保存修改' : '添加分类' }}</button>
-      <button v-if="editing" type="button" class="g-btn--sm" @click="reset">取消</button>
+      <GlassButton type="submit" class="cat-save" :width="88" :height="30" :radius="10">{{ editing ? '保存修改' : '添加分类' }}</GlassButton>
+      <GlassButton v-if="editing" class="cat-cancel" :width="52" :height="30" :radius="10" @click="reset">取消</GlassButton>
       <span class="hint">{{ note }}</span>
     </form>
 
@@ -69,11 +70,17 @@ onMounted(load)
             <span class="row-meta"><em>{{ c.article_count }} 篇文章</em><em class="slug">/{{ c.slug }}</em></span>
           </div>
           <div class="row-ops">
-            <button type="button" class="g-btn--sm" @click="edit(c)">编辑</button>
-            <button type="button" class="danger g-btn--sm" @click="remove(c)">删除</button>
+            <GlassButton class="cat-edit" plain :width="52" :height="28" :radius="9" @click="edit(c)">编辑</GlassButton>
+            <GlassButton class="cat-del" plain :width="52" :height="28" :radius="9" @click="remove(c)">删除</GlassButton>
           </div>
         </li>
       </ul>
     </DataState>
   </section>
 </template>
+
+<style scoped>
+/* vue-bits GlassButton 迁移（2026-12-08）：玻璃外观由组件承担，scoped 补墨色 */
+.cat-save :deep(.gs-btn) { color: #dbe7ff; font-weight: 500; }
+.cat-del :deep(.gs-btn) { color: #fca5a5; }
+</style>

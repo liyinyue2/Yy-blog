@@ -1,0 +1,958 @@
+/* ============================================================================
+   space-light.css · 智序空间「深色液态玻璃」最终视觉层
+   ----------------------------------------------------------------------------
+   2026-12-08 改版：背景换成 PixelSnow 像素雪（默认白雪花 + 深色底）后，
+   原浅色配方（白底面板 + 深墨文字）在深背景上变成灰块、文字不可读。
+   本版整体切换为深色液态玻璃：
+     · 面板 = 深色低透底 + 细白边 + 顶部高光
+     · 文字 = 亮白标题 / 浅灰蓝正文 / 更淡注释
+   2026-12-08 性能契约（用户反馈滚动卡顿后实测定型）：
+     · backdrop-filter 一律不用 SVG url(#lg-edge-*) 折射——Chromium 走软件
+       光栅化，滚动时每帧 CPU 重算，实测占滚动帧时长 ~27%；
+     · 小面积控件（g-tag/tick/chip/input 等）保持无 backdrop-filter：
+       采样到的是容器底板而非雪夜，叠加发灰且纯视觉无效；
+     · 固定门面件（侧栏/Dock）保留 GPU blur(10px)——不随滚动位移；
+     · 2026-12-08 三轮「玻璃感回归」：用户反馈卡片玻璃质感被去没了。
+       卡片恢复 GlassSurface fallback 毛玻璃（blur 12px saturate 1.4），
+       卡片容器恢复 blur(10px)；雪背景是 fixed 画布，blur 采样静止背景，
+       卡片另提 will-change 合成层，滚动代价可控。若仍卡，回退方式：
+       卡片 .glass-surface--fallback 与第 5 节恢复 backdrop-filter: none。
+   不动任何业务结构，只改表面与文字层级。
+   ========================================================================== */
+
+/* ---------------------------------------------------------------- 0. Token 重置 */
+.space-shell {
+  /* 官方 GlassSurface 的霜面/阴影/高光全部用 light-dark() 分档，
+     这里声明 dark 让组件自动走深色分支（黑霜 + 白色内描边），
+     无需手写覆盖组件内部样式 */
+  color-scheme: dark;
+
+  /* 表面：四级深色玻璃，从最薄到最实 */
+  --liq-1: rgba(255, 255, 255, 0.08);
+  --liq-2: rgba(255, 255, 255, 0.14);
+  --liq-page: rgba(13, 18, 30, 0.55);
+  --liq-card: rgba(16, 22, 36, 0.62);
+  --liq-float: rgba(20, 27, 42, 0.72);
+  --liq-line: rgba(255, 255, 255, 0.12);
+  --liq-line-2: rgba(255, 255, 255, 0.24);
+  --liq-ink: #f2f6ff;
+  --liq-ink-2: rgba(226, 236, 250, 0.82);
+  --liq-ink-3: rgba(190, 205, 235, 0.56);
+  --liq-blue: #7aa2ff;
+  --liq-blue-deep: #4a72d8;
+  --liq-glow:
+    0 10px 36px rgba(0, 0, 0, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.10);
+
+  /* 全站 token：深色夜雪，无色相偏移 */
+  --surface: #0a0e16;
+  --ink: #f2f6ff;
+  --ink-2: rgba(226, 236, 250, 0.82);
+  --ink-3: rgba(190, 205, 235, 0.56);
+  --accent: #7aa2ff;
+  --accent-2: #a78bfa;
+  --hairline: rgba(255, 255, 255, 0.10);
+  --hairline-strong: rgba(255, 255, 255, 0.18);
+  --highlight: rgba(255, 255, 255, 0.22);
+
+  --glass-side: rgba(14, 19, 32, 0.66);
+  --glass-card: rgba(16, 22, 36, 0.62);
+  --glass-ctrl: rgba(255, 255, 255, 0.10);
+  --glass-float: rgba(20, 27, 42, 0.74);
+  --glass-bg: var(--glass-card);
+  --glass-bg-strong: var(--glass-float);
+  --glass-edge: rgba(255, 255, 255, 0.14);
+  --glass-edge-top: rgba(255, 255, 255, 0.30);
+  --glass-edge-left: rgba(255, 255, 255, 0.20);
+  --glass-fallback: rgba(13, 18, 30, 0.96);
+
+  --gbtn-bg: rgba(255, 255, 255, 0.10);
+  --gbtn-bg-soft: rgba(255, 255, 255, 0.06);
+  --gbtn-bg-hover: rgba(255, 255, 255, 0.18);
+  --gbtn-bg-on: rgba(255, 255, 255, 0.26);
+  --gbtn-rim:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.14),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.22),
+    0 0 0 1px rgba(0, 0, 0, 0.20);
+  --gbtn-rim-on:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.30),
+    inset 0 2px 0 rgba(255, 255, 255, 0.36),
+    0 0 0 1px rgba(0, 0, 0, 0.16);
+  --gbtn-shadow: 0 6px 18px rgba(0, 0, 0, 0.30);
+  --gbtn-shadow-on: 0 10px 26px rgba(0, 0, 0, 0.40);
+  --gbtn-tint-accent: rgba(122, 162, 255, 0.16);
+
+  --shadow-card: 0 14px 40px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.10);
+
+  /* 选中态：亮玻璃胶囊（深底上唯一的高光焦点） */
+  --pill-on-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.92), rgba(226, 234, 250, 0.80));
+  --pill-on-bg-sm: linear-gradient(180deg, rgba(255, 255, 255, 0.88), rgba(226, 234, 250, 0.74));
+  --pill-on-ink: #1c2434;
+  --pill-on-accent: #3a4a6b;
+  --pill-on-shadow:
+    0 8px 20px -8px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --pill-on-rim: inset 0 0 0 1px rgba(255, 255, 255, 0.6);
+
+  /* Bubble 控件皮肤：深色玻璃 */
+  --bsk-face:
+    radial-gradient(120% 90% at 20% -8%, rgba(140, 185, 255, 0.14), transparent 62%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.10), rgba(255, 255, 255, 0.04));
+  --bsk-panel-face:
+    radial-gradient(130% 90% at 16% -12%, rgba(120, 170, 255, 0.12), transparent 58%),
+    linear-gradient(180deg, rgba(24, 32, 50, 0.94), rgba(13, 18, 30, 0.94));
+  --bsk-edge: rgba(255, 255, 255, 0.14);
+  --bsk-rim:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    inset 0 -10px 18px rgba(0, 0, 0, 0.16);
+  --bsk-drop: 0 12px 26px -18px rgba(0, 0, 0, 0.8), 0 2px 6px rgba(0, 0, 0, 0.3);
+  --bsk-drop-hover: 0 18px 34px -20px rgba(0, 0, 0, 0.85);
+  --bsk-drop-panel: 0 34px 70px -34px rgba(0, 0, 0, 0.85), 0 8px 18px rgba(0, 0, 0, 0.35);
+  --bsk-primary: linear-gradient(180deg, #6f97ff, #4a72d8);
+  --bsk-danger: linear-gradient(180deg, #f5797d, #cf4146);
+  --bsk-track: rgba(255, 255, 255, 0.14);
+  --bsk-fill: #5b9bff;
+  --bsk-solid: rgba(16, 22, 36, 0.97);
+  --bsk-surface: var(--liq-page);
+
+  /* AI 中心 */
+  --ai-card: rgba(20, 27, 42, 0.72);
+  --ai-border: rgba(255, 255, 255, 0.12);
+  --ai-text: #f2f6ff;
+  --ai-muted: rgba(190, 205, 235, 0.56);
+  --ai-bg: transparent;
+}
+
+/* ---------------------------------------------------------------- 1. 画布 */
+body:has(.space-shell) { background: #0a0e16; }
+.space-shell .space-body { background: none !important; }
+/* 反向：新背景在最底层，主区不需要再铺色 */
+.space-shell { background: transparent !important; }
+
+/* ---------------------------------------------------------------- 2. 外壳：侧栏
+   深色液态玻璃：低透深底 + GPU blur + 细白边。
+   折射让身后雪夜在边缘弯折，玻璃感靠边缘高光而非白底。 */
+.space-shell .space-sidebar {
+  background: rgba(13, 18, 30, 0.60) !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  border-top-color: rgba(255, 255, 255, 0.26) !important;
+  border-radius: 22px !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 26px 60px -32px rgba(0, 0, 0, 0.75) !important;
+  -webkit-backdrop-filter: blur(10px) saturate(1.4) !important;
+  backdrop-filter: blur(10px) saturate(1.4) !important;
+}
+.space-shell .sb-avatar {
+  background:
+    radial-gradient(circle at 32% 24%, rgba(255, 255, 255, 0.95), rgba(255, 255, 255, 0.25) 58%),
+    linear-gradient(160deg, rgba(122, 162, 255, 0.85), rgba(74, 114, 216, 0.7)) !important;
+  color: #fff !important;
+  border: 1px solid rgba(255, 255, 255, 0.4) !important;
+  box-shadow:
+    inset 0 1px 2px rgba(255, 255, 255, 0.6),
+    0 8px 20px -10px rgba(60, 110, 220, 0.7) !important;
+}
+.space-shell .sb-brand-text b { color: #f2f6ff !important; }
+.space-shell .sb-brand-text span { color: rgba(190, 205, 235, 0.56) !important; }
+
+.space-shell .sb-item {
+  color: rgba(226, 236, 250, 0.72) !important;
+  border-radius: 12px !important;
+}
+.space-shell .sb-item:hover {
+  background: rgba(255, 255, 255, 0.10) !important;
+  color: #f2f6ff !important;
+}
+.space-shell .sb-item.on {
+  background: var(--pill-on-bg) !important;
+  color: var(--pill-on-ink) !important;
+  box-shadow: var(--pill-on-shadow), var(--pill-on-rim) !important;
+}
+.space-shell .sb-item.on svg { stroke: var(--pill-on-accent) !important; }
+.space-shell .sb-item.on .sb-badge {
+  background: rgba(28, 36, 52, 0.9) !important;
+  color: #f2f6ff !important;
+}
+.space-shell .sb-foot { border-top-color: rgba(255, 255, 255, 0.10) !important; }
+.space-shell .sb-weather,
+.space-shell .sb-online { color: rgba(190, 205, 235, 0.56) !important; }
+.space-shell .sb-weather b { color: #f2f6ff !important; }
+.space-shell .sb-tool {
+  background: rgba(255, 255, 255, 0.08) !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  color: rgba(226, 236, 250, 0.68) !important;
+}
+.space-shell .sb-tool:hover {
+  background: rgba(255, 255, 255, 0.18) !important;
+  color: #f2f6ff !important;
+}
+.space-shell .sb-tool.on {
+  background: var(--pill-on-bg-sm) !important;
+  color: var(--pill-on-ink) !important;
+}
+
+/* ---------------------------------------------------------------- 3. 顶栏
+   无底透明，只留发丝下划线；时钟/搜索压在雪夜上靠文字阴影保证可读。 */
+.space-shell .space-top {
+  background: transparent !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
+}
+.space-shell .top-clock b {
+  color: #f2f6ff !important;
+  text-shadow: 0 2px 10px rgba(2, 5, 12, 0.7) !important;
+}
+.space-shell .top-clock span {
+  color: rgba(190, 205, 235, 0.7) !important;
+  text-shadow: 0 1px 6px rgba(2, 5, 12, 0.6) !important;
+}
+.space-shell .top-search input { color: #f2f6ff !important; }
+
+/* 玻璃搜索框：深色低透 + md 档折射 */
+.space-shell .ts-glass {
+  background: rgba(16, 22, 36, 0.55) !important;
+  border: 1px solid rgba(255, 255, 255, 0.16) !important;
+  border-radius: 14px !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 8px 22px -14px rgba(0, 0, 0, 0.6) !important;
+  /* 玻璃感回归：搜索框恢复毛玻璃（固定件不随滚动，代价一次性） */
+  -webkit-backdrop-filter: blur(10px) saturate(1.4) !important;
+  backdrop-filter: blur(10px) saturate(1.4) !important;
+}
+/* 搜索 input 自带 blur(14px)（bubble-skin input[type=search] 规则）：
+   与外框 blur 叠加属嵌套采样（内层只滤到外框已滤内容，视觉差异 <1%），清零避免白算 */
+.space-shell .ts-glass .glass-search__input {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+.space-shell .ts-glass .glass-search__icon { color: rgba(190, 205, 235, 0.6) !important; }
+.space-shell .ts-glass .glass-search__input {
+  color: #f2f6ff !important;
+}
+.space-shell .ts-glass .glass-search__input::placeholder {
+  color: rgba(190, 205, 235, 0.45) !important;
+}
+.space-shell .ts-glass .glass-search__clear { color: rgba(190, 205, 235, 0.55) !important; }
+.space-shell .ts-glass .glass-search__clear:hover { color: #f2f6ff !important; }
+.space-shell .top-icon {
+  background: rgba(255, 255, 255, 0.08) !important;
+  box-shadow: var(--gbtn-rim) !important;
+  color: rgba(226, 236, 250, 0.7) !important;
+}
+.space-shell .top-icon:hover {
+  background: rgba(255, 255, 255, 0.18) !important;
+  color: #f2f6ff !important;
+}
+
+/* 子导航 chips */
+.space-shell .space-subnav { background: none !important; box-shadow: none !important; border-color: transparent !important; }
+.space-shell .subnav-item {
+  background: rgba(255, 255, 255, 0.06) !important;
+  border: 1px solid rgba(255, 255, 255, 0.10) !important;
+  color: rgba(226, 236, 250, 0.62) !important;
+}
+.space-shell .subnav-item:hover:not(.on) {
+  background: rgba(255, 255, 255, 0.14) !important;
+  color: #f2f6ff !important;
+}
+.space-shell .subnav-item.on {
+  background: var(--pill-on-bg-sm) !important;
+  border-color: rgba(255, 255, 255, 0.5) !important;
+  color: var(--pill-on-ink) !important;
+  box-shadow: var(--pill-on-shadow) !important;
+}
+
+/* ---------------------------------------------------------------- 4. Dock
+   2026-12-08：换成 Vue Bits Dock（macOS 放大镜）。
+   组件自带 dark 主题 token（灰绿系），这里覆写成雪夜蓝黑色系，与整站对齐。
+   注意：组件根是 .dock.space-dock 同一元素，token 直接打在 .space-dock 上。
+   定位 fixed：space-shell 是普通流容器，absolute 会随页面滚走。 */
+.space-shell .space-dock {
+  position: fixed !important;
+  bottom: 14px !important;
+  z-index: 50 !important;
+  --dock-panel: rgba(16, 22, 36, 0.66);
+  --dock-panel-edge: rgba(255, 255, 255, 0.14);
+  --dock-panel-highlight: rgba(255, 255, 255, 0.10);
+  --dock-panel-shadow: 0 26px 56px -28px rgba(0, 0, 0, 0.8), 0 6px 16px -8px rgba(0, 0, 0, 0.5);
+  --dock-tile: linear-gradient(180deg, rgba(46, 56, 84, 0.92) 0%, rgba(27, 34, 54, 0.95) 100%);
+  --dock-tile-edge: rgba(255, 255, 255, 0.09);
+  --dock-tile-highlight: rgba(255, 255, 255, 0.14);
+  --dock-tile-shadow: 0 4px 10px -4px rgba(0, 0, 0, 0.6);
+  --dock-ink: #f2f6ff;
+  --dock-label: rgba(16, 22, 36, 0.92);
+  --dock-label-ink: #f2f6ff;
+  --dock-dot: rgba(255, 255, 255, 0.78);
+  --dock-separator: rgba(255, 255, 255, 0.14);
+  --dock-accent: #7aa2ff;
+}
+.space-shell .space-dock .dock-face { color: rgba(226, 236, 250, 0.88); }
+.space-shell .space-dock .dock-item:hover .dock-face { color: #ffffff; }
+/* 旧 dock-btn / dock-divider 样式已废弃（Dock 组件内部自带 .dock-item），保留注释位防误用 */
+
+/* ---------------------------------------------------------------- 5. 内容面板
+   深色液态玻璃：低透深底 + GPU blur + 白边顶部高光。
+   文字亮白，压在雪夜上可读；折射让身后雪花在卡片边缘弯折。 */
+.space-shell .card,
+.space-shell .lg-panel,
+.space-shell .space-page > .panel,
+.space-shell .notes-edit,
+.space-shell .todo-full,
+.space-shell .filter-card,
+.space-shell .list-card {
+  background:
+    radial-gradient(120% 90% at 16% -10%, rgba(255, 255, 255, 0.06), transparent 58%),
+    rgba(15, 21, 34, 0.42) !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  border-top-color: rgba(255, 255, 255, 0.26) !important;
+  border-radius: 20px !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 18px 44px -26px rgba(0, 0, 0, 0.65) !important;
+  /* 玻璃感回归（2026-12-08 三轮）：恢复 GPU blur 毛玻璃；
+     雪背景是 fixed 画布，blur 采样的是静止背景，代价可控。
+     卡片实例另走 GlassSurface fallback（blur 12px），见第 5 节。 */
+  -webkit-backdrop-filter: blur(10px) saturate(1.4) !important;
+  backdrop-filter: blur(10px) saturate(1.4) !important;
+  color: #f2f6ff !important;
+}
+.space-shell .card:hover,
+.space-shell .lg-panel:hover {
+  border-color: rgba(255, 255, 255, 0.30) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 24px 52px -28px rgba(0, 0, 0, 0.7) !important;
+}
+.space-shell .card h3,
+.space-shell .lg-panel h3 {
+  color: #f2f6ff !important;
+  letter-spacing: 0.01em;
+}
+
+.space-shell .space-page,
+.space-shell .admin-content,
+.space-shell .ai-page {
+  /* 性能 + 通透双约束（2026-12-08 四轮定稿）：
+     ① page 不带 backdrop-filter（滚动主容器每帧重算，且会成为子元素
+        backdrop root 让卡片 blur 白算）——压掉 space-liquid L1226 的 blur(6px)；
+     ② 但底色不能太实：0.72 会把身后雪花全挡死，卡片 blur 只能采样到
+        近似纯色 → 发灰「磨砂塑料感」。降到 0.5 让雪透过来，卡片毛玻璃
+        重新采样到雪花，恢复通透水晶感（对照 16:10 用户验收版截图）。 */
+  background: rgba(11, 16, 28, 0.5) !important;
+  border: 1px solid rgba(255, 255, 255, 0.10) !important;
+  border-radius: 22px !important;
+  box-shadow: 0 22px 52px -32px rgba(0, 0, 0, 0.6) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+/* ---------------------------------------------------------------- 6. 文字层级 */
+.space-shell .sp-head h1,
+.space-shell .sp-head h2,
+.space-shell .ai-page h1,
+.space-shell .chat-title,
+.space-shell .panel-head h2 {
+  color: #f2f6ff !important;
+  text-shadow: 0 2px 14px rgba(2, 5, 12, 0.5) !important;
+}
+.space-shell .sp-head p,
+.space-shell .sp-head .sub,
+.space-shell .panel-head .hint,
+.space-shell .hint {
+  color: rgba(190, 205, 235, 0.6) !important;
+  text-shadow: none !important;
+}
+.space-shell .space-page p,
+.space-shell .space-page li,
+.space-shell .card p,
+.space-shell .card li { color: rgba(226, 236, 250, 0.78); }
+.space-shell .card p,
+.space-shell .card li,
+.space-shell .space-page p,
+.space-shell .space-page li { font-size: 13px; line-height: 1.6; }
+
+/* ---------------------------------------------------------------- 7. 工作台
+   问候语直接压在雪夜背景上（深色底 + 白雪花，亮白字天然可读），
+   不再加深色底板——那块板在雪夜上是突兀的灰矩形。 */
+.space-shell .hello {
+  background: transparent !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  border: none !important;
+  box-shadow: none !important;
+  padding: 4px 2px !important;
+}
+.space-shell .hello h2 {
+  color: #f5f7fa !important;
+  text-shadow: 0 2px 14px rgba(2, 5, 12, 0.7), 0 8px 30px rgba(2, 5, 12, 0.5) !important;
+}
+.space-shell .hello p {
+  color: rgba(226, 236, 252, 0.85) !important;
+  text-shadow: 0 1px 8px rgba(2, 5, 12, 0.6) !important;
+  font-weight: 500;
+}
+.space-shell .stat-ico { color: rgba(158, 180, 220, 0.7) !important; }
+.space-shell .stat b {
+  color: #f2f6ff !important;
+  text-shadow: 0 2px 10px rgba(2, 5, 12, 0.5) !important;
+}
+.space-shell .stat em { color: rgba(190, 205, 235, 0.6) !important; }
+
+.space-shell .clock-face b { color: #f2f6ff !important; letter-spacing: -2px; }
+.space-shell .clock-face > span { color: rgba(190, 205, 235, 0.7) !important; }
+.space-shell .clock-meta span { color: rgba(190, 205, 235, 0.6) !important; }
+.space-shell .clock-meta b { color: #a9c4ff !important; }
+.space-shell .hand.hour { background: #dfe8ff !important; }
+.space-shell .hand.minute { background: #a9bdf0 !important; }
+.space-shell .hand.second { background: #ff8fb4 !important; }
+.space-shell .clock-pin {
+  background: #cfe0ff !important;
+  box-shadow: 0 0 0 3px rgba(10, 14, 22, 0.9) !important;
+}
+
+/* 快捷启动 */
+.space-shell .qs-tile {
+  background: transparent !important;
+  border: 1px solid transparent !important;
+  box-shadow: none !important;
+  border-radius: 14px !important;
+}
+.space-shell .qs-tile:hover {
+  background: rgba(255, 255, 255, 0.08) !important;
+  border-color: rgba(255, 255, 255, 0.18) !important;
+}
+.space-shell .qs-icon {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.05)) !important;
+  border: 1px solid rgba(255, 255, 255, 0.20) !important;
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.22),
+    inset 0 -2px 4px rgba(0, 0, 0, 0.16),
+    0 6px 14px -8px rgba(0, 0, 0, 0.4) !important;
+}
+/* 图标颜色由 QUICK_SITES 里的内联 style 决定（品牌色：GitHub #24292e、
+   CSDN #fc5531、Bilibili #fb7299…）。统一着色规则已移除——
+   统一单色会让 8 个图标失去辨识度。 */
+.space-shell .qs-tile em { color: rgba(226, 236, 250, 0.7) !important; }
+
+/* 待办（勾选框由折射玻璃承担，此处只留选中态） */
+.space-shell .todo-list .tick.on {
+  background: linear-gradient(180deg, #7aa2ff, #4a72d8) !important;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.5),
+    0 4px 12px -6px rgba(74, 114, 216, 0.7) !important;
+}
+.space-shell .todo-list .body { color: #f2f6ff !important; }
+.space-shell .todo-list .body.done { color: rgba(190, 205, 235, 0.5) !important; }
+.space-shell .todo-list .meta,
+.space-shell .todo-list time { color: rgba(190, 205, 235, 0.55) !important; }
+
+/* 新闻 */
+.space-shell .news-item { border-bottom-color: rgba(255, 255, 255, 0.08) !important; }
+.space-shell .news-item a,
+.space-shell .news-item span,
+.space-shell .news-list a { color: rgba(226, 236, 250, 0.84) !important; }
+.space-shell .news-item:hover a,
+.space-shell .news-list a:hover { color: #a9c4ff !important; }
+.space-shell .news-date { color: rgba(190, 205, 235, 0.5) !important; }
+
+/* ---------------------------------------------------------------- 8. 控件 */
+.space-shell .g-btn,
+.space-shell button.g-btn--sm {
+  background: rgba(255, 255, 255, 0.10) !important;
+  border: 1px solid rgba(255, 255, 255, 0.16) !important;
+  box-shadow: var(--gbtn-rim) !important;
+  color: rgba(226, 236, 250, 0.85) !important;
+  border-radius: 12px !important;
+}
+.space-shell .g-btn:hover {
+  background: rgba(255, 255, 255, 0.20) !important;
+  border-color: rgba(255, 255, 255, 0.32) !important;
+  color: #f2f6ff !important;
+}
+.space-shell .g-btn--primary {
+  background: linear-gradient(180deg, #6f97ff, #4a72d8) !important;
+  border-color: rgba(255, 255, 255, 0.4) !important;
+  color: #fff !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.4),
+    0 10px 22px -12px rgba(44, 84, 190, 0.8) !important;
+}
+
+/* 输入框（非搜索框的通用控件） */
+.space-shell input:not([type="checkbox"]):not([type="radio"]),
+.space-shell textarea,
+.space-shell select {
+  color: #f2f6ff !important;
+}
+
+/* ---------------------------------------------------------------- 9. AI 中心 */
+.space-shell .conv-item {
+  background: transparent;
+  border: 1px solid transparent;
+  color: rgba(226, 236, 250, 0.72) !important;
+  border-radius: 14px;
+}
+.space-shell .conv-item:hover { background: rgba(255, 255, 255, 0.10) !important; }
+.space-shell .conv-item.on {
+  background: var(--pill-on-bg-sm) !important;
+  border-color: rgba(255, 255, 255, 0.5) !important;
+  color: var(--pill-on-ink) !important;
+}
+.space-shell .conv-head,
+.space-shell .chat-bar { border-color: rgba(255, 255, 255, 0.10) !important; }
+.space-shell .ai-msg .bubble {
+  background: rgba(24, 32, 50, 0.85) !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  color: #f2f6ff !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10) !important;
+}
+.space-shell .ai-msg.me .bubble,
+.space-shell .ai-msg.user .bubble {
+  background: linear-gradient(180deg, rgba(74, 114, 216, 0.9), rgba(58, 90, 180, 0.85)) !important;
+  border-color: rgba(255, 255, 255, 0.25) !important;
+  color: #fff !important;
+}
+.space-shell .composer {
+  background: rgba(16, 22, 36, 0.75) !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10) !important;
+}
+.space-shell .composer textarea { background: transparent !important; border: 0 !important; box-shadow: none !important; }
+.space-shell .ai-notice,
+.space-shell .ai-trace,
+.space-shell .ai-action {
+  background: rgba(255, 255, 255, 0.06) !important;
+  border-color: rgba(255, 255, 255, 0.12) !important;
+  color: rgba(226, 236, 250, 0.78) !important;
+}
+
+/* ---------------------------------------------------------------- 10. 表格 */
+.space-shell table { color: rgba(226, 236, 250, 0.8) !important; }
+.space-shell thead th {
+  color: rgba(190, 205, 235, 0.6) !important;
+  border-bottom-color: rgba(255, 255, 255, 0.12) !important;
+}
+.space-shell tbody td { border-bottom-color: rgba(255, 255, 255, 0.07) !important; }
+.space-shell tbody tr:hover { background: rgba(255, 255, 255, 0.06) !important; }
+
+/* ---------------------------------------------------------------- 11. 滚动条 */
+body:has(.space-shell)::-webkit-scrollbar-track { background: transparent; }
+body:has(.space-shell)::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16);
+  border: 3px solid transparent;
+  background-clip: padding-box;
+}
+.space-shell ::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  background-clip: padding-box;
+}
+.space-shell ::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.28); background-clip: padding-box; }
+
+/* ---------------------------------------------------------------- 12. 空状态 */
+.space-shell .notes-list li.notes-empty {
+  border: 1px dashed rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.04);
+}
+.space-shell .notes-empty .ne-ico {
+  background:
+    radial-gradient(circle at 34% 26%, rgba(255, 255, 255, 0.30), rgba(255, 255, 255, 0.08) 62%),
+    rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.20);
+  color: #a9c4ff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+.space-shell .notes-empty b { color: #f2f6ff; }
+.space-shell .notes-empty > span:last-child { color: rgba(190, 205, 235, 0.6); }
+
+/* 主动消息气泡（Teleport 到 body，不依赖祖先）。
+   注意：bubble-skin 与 asst-bubble 是同一个元素上的两个类，
+   必须用复合选择器 .asst-bubble.bubble-skin，后代选择器匹配不到。 */
+.space-shell .asst-bubble,
+.asst-bubble.bubble-skin {
+  background:
+    radial-gradient(130% 90% at 16% -10%, rgba(120, 170, 255, 0.14), transparent 58%),
+    rgba(20, 27, 42, 0.96) !important;
+  border: 1px solid rgba(255, 255, 255, 0.16) !important;
+  color: #f2f6ff !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 26px 56px -28px rgba(0, 0, 0, 0.85) !important;
+  -webkit-backdrop-filter: blur(22px) saturate(1.5) !important;
+  backdrop-filter: blur(22px) saturate(1.5) !important;
+}
+.asst-bubble.bubble-skin p,
+.asst-bubble.bubble-skin .bubble-text,
+.space-shell .asst-bubble p,
+.space-shell .asst-bubble .bubble-text { color: #f2f6ff !important; }
+.asst-bubble.bubble-skin button,
+.space-shell .asst-bubble .bubble-btn,
+.space-shell .asst-bubble button:not(.bubble-close) {
+  background: rgba(255, 255, 255, 0.10) !important;
+  border: 1px solid rgba(255, 255, 255, 0.16) !important;
+  color: #f2f6ff !important;
+}
+.asst-bubble.bubble-skin .bubble-close,
+.space-shell .asst-bubble .bubble-close {
+  color: rgba(190, 205, 235, 0.6) !important;
+  background: transparent !important;
+  border-color: transparent !important;
+}
+
+/* 行内危险按钮：深色下用亮红 */
+.space-shell .g-btn--sm.danger,
+.space-shell tr:hover .g-btn--sm.danger,
+.space-shell .g-btn--sm.danger:focus-visible {
+  color: #ff9a9a !important;
+  background: rgba(255, 92, 92, 0.12) !important;
+  border-color: rgba(255, 99, 99, 0.28) !important;
+}
+
+/* ---------------------------------------------------------------- 13. 降级 */
+@media (prefers-reduced-transparency: reduce) {
+  .space-shell .card,
+  .space-shell .lg-panel,
+  .space-shell .space-page,
+  .space-shell .admin-content,
+  .space-shell .ai-page,
+  .space-shell .space-sidebar,
+  .space-shell .space-dock,
+  .space-shell .g-btn,
+  .space-shell .ts-glass {
+    background: rgba(13, 18, 30, 0.97) !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+}
+
+/* ---------------------------------------------------------------- 14. 布局微调（沿用深色层的节奏修正） */
+.space-shell .dash-cols { gap: 16px !important; }
+.space-shell .dash-cols .card { padding: 16px 18px !important; }
+.space-shell .dash-left,
+.space-shell .dash-right { gap: 12px !important; }
+.space-shell .dash-right { padding-top: 118px !important; }
+.space-shell .qs-tile { padding: 6px 4px !important; }
+.space-shell .qs-icon { width: 38px !important; height: 38px !important; }
+.space-shell .card h3 { margin-bottom: 10px !important; }
+.space-shell .top-search { max-width: 420px !important; }
+
+@media (min-width: 1500px) {
+  .space-shell .dash-cols,
+  .space-shell .dash-extra { max-width: 1320px; }
+}
+
+/* ---------------------------------------------------------------- 15. AI 悬浮球环境光
+   球体是 three.js 深色玻璃球，在深色页上投影要柔和，不然成一团黑。 */
+body:has(.space-shell) .orb-btn {
+  filter: drop-shadow(0 12px 30px rgba(0, 0, 0, 0.45));
+}
+body:has(.space-shell) .orb-btn.is-hover {
+  filter: drop-shadow(0 16px 40px rgba(0, 0, 0, 0.55));
+}
+
+/* ---------------------------------------------------------------- 16. 移动端布局修正
+   单列堆叠时 dash-right 的 118px 顶部间距会变成一大块空白；
+   底部 Dock 悬浮会压住快捷启动最后一行图标，需要加大内容下边距。 */
+@media (max-width: 1080px) {
+  .space-shell .dash-cols { grid-template-columns: minmax(0, 1fr) !important; }
+  .space-shell .dash-right { padding-top: 0 !important; }
+  .space-shell .hello { margin-bottom: 20px !important; }
+}
+@media (max-width: 760px) {
+  /* Dock 高 64 + 底距 18 + 安全区，内容下留白要盖过它 */
+  .space-shell .space-body { padding-bottom: 128px !important; }
+  .space-shell .hello h2 { font-size: 24px !important; }
+  .space-shell .space-top { gap: 10px; }
+  /* 手机端搜索框与顶栏同行时高度收敛 */
+  .space-shell .ts-glass { min-height: 38px; }
+}
+
+/* ---------------------------------------------------------------- 17. 深色层遗留的文字色补齐
+   这些规则在更早的层里可能残留浅色/深色混合值，这里统一为深色夜雪配方。 */
+.space-shell label,
+.space-shell .field-label,
+.space-shell .form-row > span {
+  color: rgba(226, 236, 250, 0.7) !important;
+}
+.space-shell input::placeholder,
+.space-shell textarea::placeholder,
+.space-shell .ts-glass input::placeholder {
+  color: rgba(190, 205, 235, 0.45) !important;
+}
+/* 优先级标签：深色底上用亮色文字 */
+.space-shell .g-tag.p-important {
+  color: #d9c4ff !important;
+  background: rgba(168, 120, 255, 0.16) !important;
+  border-color: rgba(168, 120, 255, 0.30) !important;
+}
+.space-shell .g-tag.p-urgent {
+  color: #ffc0cb !important;
+  background: rgba(255, 90, 120, 0.16) !important;
+  border-color: rgba(255, 90, 120, 0.30) !important;
+}
+.space-shell .g-tag.accent {
+  color: #b9cdff !important;
+  background: rgba(122, 162, 255, 0.16) !important;
+  border-color: rgba(122, 162, 255, 0.30) !important;
+}
+/* 危险标签（逾期/垃圾）：与 p-urgent 同族的亮红，深底可读 */
+.space-shell .g-tag.danger {
+  color: #ff9a9a !important;
+  background: rgba(255, 92, 92, 0.14) !important;
+  border-color: rgba(255, 99, 99, 0.30) !important;
+}
+/* 普通标签：与默认态同族的中性玻璃 */
+.space-shell .g-tag.p-normal {
+  color: rgba(226, 236, 250, 0.82) !important;
+  background: rgba(255, 255, 255, 0.08) !important;
+  border-color: rgba(255, 255, 255, 0.14) !important;
+}
+
+/* ============================================================================
+   18 · 液态玻璃按钮层（深色版）
+   ----------------------------------------------------------------------------
+   深色液态玻璃配方：低透白渐变（上 0.14 → 下 0.05）+ md/sm 档折射，
+   雪夜背景清晰透过，玻璃感靠边缘高光与投影。
+   ========================================================================== */
+
+/* ---- 通用按钮 / 顶栏图标 / 侧栏工具 ---- */
+.space-shell .g-btn,
+.space-shell button.g-btn--sm,
+.space-shell .top-icon,
+.space-shell .sb-tool {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.05)) !important;
+  border: 1px solid rgba(255, 255, 255, 0.16) !important;
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.18),
+    inset 0 -1px 1px rgba(0, 0, 0, 0.16),
+    0 8px 20px -10px rgba(0, 0, 0, 0.5) !important;
+  /* 玻璃感回归：按钮恢复毛玻璃（小面积、数量可控，雪夜背景透过更通透） */
+  -webkit-backdrop-filter: blur(6px) saturate(1.4) !important;
+  backdrop-filter: blur(6px) saturate(1.4) !important;
+  color: rgba(226, 236, 250, 0.82) !important;
+  transition: background 0.25s ease, box-shadow 0.25s ease, transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.space-shell .g-btn:hover,
+.space-shell button.g-btn--sm:hover,
+.space-shell .top-icon:hover,
+.space-shell .sb-tool:hover {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0.10)) !important;
+  border-color: rgba(255, 255, 255, 0.30) !important;
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.26),
+    inset 0 -1px 1px rgba(0, 0, 0, 0.12),
+    0 12px 26px -12px rgba(0, 0, 0, 0.55) !important;
+  transform: translateY(-1px);
+}
+.space-shell .g-btn:active,
+.space-shell .top-icon:active { transform: translateY(0) scale(0.97); }
+
+/* ---- 主按钮：蓝色玻璃（强调） ---- */
+.space-shell .g-btn--primary {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.30), rgba(255, 255, 255, 0.04) 52%),
+    linear-gradient(180deg, rgba(95, 143, 245, 0.95), rgba(63, 111, 216, 0.95)) !important;
+  border: 1px solid rgba(255, 255, 255, 0.4) !important;
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.4),
+    inset 0 -2px 4px rgba(20, 40, 90, 0.3),
+    0 10px 24px -12px rgba(44, 84, 190, 0.7) !important;
+  color: #fff !important;
+  text-shadow: 0 1px 2px rgba(20, 30, 60, 0.4);
+}
+.space-shell .g-btn--primary:hover {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.38), rgba(255, 255, 255, 0.06) 52%),
+    linear-gradient(180deg, rgba(111, 156, 255, 0.96), rgba(74, 122, 226, 0.96)) !important;
+  border-color: rgba(255, 255, 255, 0.55) !important;
+}
+
+/* ---- 侧栏导航项：常态透明，悬停微玻璃，选中亮玻璃 ---- */
+.space-shell .sb-item {
+  background: transparent !important;
+  border: 1px solid transparent !important;
+  box-shadow: none !important;
+}
+.space-shell .sb-item:hover {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.05)) !important;
+  border-color: rgba(255, 255, 255, 0.16) !important;
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.14),
+    0 6px 16px -10px rgba(0, 0, 0, 0.45) !important;
+  color: #f2f6ff !important;
+}
+.space-shell .sb-item.on {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.92), rgba(226, 234, 250, 0.78)) !important;
+  border: 1px solid rgba(255, 255, 255, 0.6) !important;
+  border-radius: 14px !important;
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.9),
+    inset 0 -1px 2px rgba(60, 80, 120, 0.14),
+    0 10px 24px -10px rgba(0, 0, 0, 0.6) !important;
+  /* 玻璃感回归：亮玻璃珠保留毛玻璃（侧栏固定件，代价一次性） */
+  -webkit-backdrop-filter: blur(6px) saturate(1.4) !important;
+  backdrop-filter: blur(6px) saturate(1.4) !important;
+  color: #1c2434 !important;
+  font-weight: 600;
+}
+
+/* ---- Dock 按钮：常态透明，悬停玻璃珠，选中亮玻璃珠 ---- */
+.space-shell .dock-btn { border-radius: 14px !important; }
+.space-shell .dock-btn:hover {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.06)) !important;
+  border-color: rgba(255, 255, 255, 0.20) !important;
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.18),
+    0 8px 18px -10px rgba(0, 0, 0, 0.5) !important;
+  transform: translateY(-2px);
+}
+.space-shell .dock-btn.on {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.90), rgba(226, 234, 250, 0.74)) !important;
+  border: 1px solid rgba(255, 255, 255, 0.55) !important;
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.9),
+    inset 0 -1px 2px rgba(60, 80, 120, 0.14),
+    0 10px 24px -10px rgba(0, 0, 0, 0.6) !important;
+}
+
+/* ---- 子导航 chips：同配方 ---- */
+.space-shell .subnav-item:hover:not(.on) {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.05)) !important;
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.14), 0 6px 14px -10px rgba(0, 0, 0, 0.4) !important;
+}
+.space-shell .subnav-item.on {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.88), rgba(226, 234, 250, 0.72)) !important;
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.85),
+    0 8px 20px -10px rgba(0, 0, 0, 0.55) !important;
+}
+
+/* ---- 快捷启动图标底座：薄玻璃珠 ---- */
+.space-shell .qs-icon {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.04)) !important;
+  border: 1px solid rgba(255, 255, 255, 0.16) !important;
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.16),
+    inset 0 -2px 4px rgba(0, 0, 0, 0.14),
+    0 6px 14px -8px rgba(0, 0, 0, 0.4) !important;
+  /* 性能：滚动区小控件一律无 backdrop-filter（见第 5 节注释） */
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+/* ---- 输入框等通用控件同步 ---- */
+.space-shell input:not([type="checkbox"]):not([type="radio"]):not(.glass-search__input),
+.space-shell select,
+.space-shell textarea {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.04)) !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.10), 0 4px 12px -8px rgba(0, 0, 0, 0.35) !important;
+}
+
+/* ============================================================================
+   19 · Bubble 控件变量以同特异性覆盖
+   ----------------------------------------------------------------------------
+   space-liquid.css 用 `.space-shell.bubble-skin`（0,2,0）声明 --bsk-*，
+   第 0 节写在 `.space-shell`（0,1,0）上的值会输掉级联。
+   这里用相同特异性重声明为深色玻璃配方。
+   ========================================================================== */
+.space-shell.bubble-skin {
+  --bsk-face:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.05));
+  --bsk-panel-face:
+    radial-gradient(130% 90% at 16% -12%, rgba(120, 170, 255, 0.12), transparent 58%),
+    linear-gradient(180deg, rgba(24, 32, 50, 0.94), rgba(13, 18, 30, 0.94));
+  --bsk-edge: rgba(255, 255, 255, 0.14);
+  --bsk-rim:
+    inset 0 1px 1px rgba(255, 255, 255, 0.16),
+    inset 0 -1px 1px rgba(0, 0, 0, 0.14);
+  --bsk-drop: 0 8px 20px -10px rgba(0, 0, 0, 0.6);
+  --bsk-drop-hover: 0 12px 26px -12px rgba(0, 0, 0, 0.65);
+  --bsk-drop-panel: 0 24px 54px -30px rgba(0, 0, 0, 0.7);
+  --bsk-solid: rgba(16, 22, 36, 0.97);
+  --bsk-surface: rgba(255, 255, 255, 0.06);
+}
+
+/* 筛选 chips / 通用 chip */
+.space-shell .chip {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.10), rgba(255, 255, 255, 0.05)) !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.12),
+    0 5px 14px -9px rgba(0, 0, 0, 0.4) !important;
+}
+.space-shell .chip.on,
+.space-shell .chip.is-active {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.88), rgba(226, 234, 250, 0.72)) !important;
+  border-color: rgba(255, 255, 255, 0.5) !important;
+  color: #1c2434 !important;
+}
+
+/* 下拉 / 日期 / 文本输入：深色玻璃，折射边缘保留 */
+.space-shell select {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.10), rgba(255, 255, 255, 0.05)) !important;
+  border: 1px solid rgba(255, 255, 255, 0.16) !important;
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.12),
+    0 5px 14px -9px rgba(0, 0, 0, 0.4) !important;
+  color: #f2f6ff !important;
+}
+
+/* ============================================================================
+   20 · 小控件去 blur（backdrop 采样陷阱 + 滚动性能）
+   ----------------------------------------------------------------------------
+   小面积控件自身的 backdrop-filter 采样到的是容器底板而非雪夜背景，
+   叠加后发灰，且纯视觉无效。同时 glass.css 给全站 button/.g-btn/.g-tag
+   挂了 --gbtn-blur: blur(18px)——待办页滚动区有 64 个 g-tag + 34 个 tick
+   各带 18px 模糊每帧重采样，是滚动卡顿的最大单一来源（实测占比过半）。
+   2026-12-08 玻璃感回归后 .g-btn/.top-icon/.sb-tool 已在第 18 节恢复
+   blur(6px)，这里不再重复清零；其余小控件（g-tag/tick/chip/qs-icon/输入框）
+   仍保持 none。
+   ========================================================================== */
+.space-shell .subnav-item,
+.space-shell .chip,
+.space-shell select,
+.space-shell .g-tag,
+.space-shell .tick,
+.space-shell .qs-icon,
+.space-shell button:not(.dock-btn):not(.glass-surface button):not(.g-btn):not(.g-btn--sm):not(.top-icon):not(.sb-tool),
+.space-shell input:not([type="checkbox"]):not([type="radio"]),
+.space-shell textarea {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+/* ----------------------------------------------------------------------------
+   21 · 透明容器的 backdrop 陷阱
+   .space-subnav 自身透明却带 blur 会采样到底板之下的深色，
+   让所有子导航 chips 整体发灰。透明容器一律去 blur。 */
+.space-shell .space-subnav,
+.space-shell .subnav-track,
+.space-shell .al-head,
+.space-shell .stats-row {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+.space-shell .sb-weather {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+/* ----------------------------------------------------------------------------
+   22 · 登录门的两团环境光斑（去紫色）
+   tokens.css 的 body::before / body::after 是全局光斑（蓝紫 + 淡紫）。
+   登录门没有自己的背景画布盖住它们，于是登录页浮着淡紫。
+   这里仅对登录门所在页面把两团光斑换成中性深蓝灰，
+   不动 tokens.css 全局值（博客面仍需要那点淡蓝来折射）。 */
+body:has(.space-gate)::before {
+  background: radial-gradient(closest-side, rgba(90, 110, 150, 0.16), transparent 72%) !important;
+}
+body:has(.space-gate)::after {
+  background: radial-gradient(closest-side, rgba(110, 120, 150, 0.12), transparent 72%) !important;
+}

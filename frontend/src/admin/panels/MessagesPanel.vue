@@ -9,6 +9,7 @@ import { api, asList, errOf } from '../../api/client'
 import DataState from '../../components/ui/DataState.vue'
 import { confirmAsk } from '../../composables/useConfirm'
 import { vSlideBall } from '../../directives/slideBall'
+import GlassButton from '../../components/vue-bits/GlassButton.vue'
 
 const route = useRoute()
 const VALID = ['pending', 'approved', 'spam', 'all']
@@ -96,7 +97,7 @@ onMounted(load)
     <header class="panel-head">
       <div><h2>留言</h2><p class="hint">访客提交后先进待审队列，通过后才对外显示</p></div>
       <div class="panel-ops">
-        <button type="button" class="g-btn" @click="load">刷新</button>
+        <GlassButton class="msg-refresh" :width="52" :height="30" :radius="10" @click="load">刷新</GlassButton>
       </div>
     </header>
 
@@ -109,9 +110,9 @@ onMounted(load)
       </div>
       <div v-if="picked.length" class="bulk-bar">
         <span>已选 {{ picked.length }} 条</span>
-        <button type="button" class="g-btn--sm" @click="pickAll">取消选择</button>
-        <button type="button" class="g-btn--sm g-btn--primary" @click="bulk('approved')">批量通过</button>
-        <button type="button" class="danger g-btn--sm" @click="bulk('spam')">标为垃圾</button>
+        <GlassButton class="msg-unpick" :width="88" :height="28" :radius="9" @click="pickAll">取消选择</GlassButton>
+        <GlassButton class="msg-bulk-ok" :width="88" :height="28" :radius="9" @click="bulk('approved')">批量通过</GlassButton>
+        <GlassButton class="msg-bulk-spam" :width="88" :height="28" :radius="9" @click="bulk('spam')">标为垃圾</GlassButton>
       </div>
     </div>
     <p v-if="note" class="hint inline-note">{{ note }}</p>
@@ -132,14 +133,14 @@ onMounted(load)
             <div v-if="m.reply && replying !== m.id" class="msg-reply"><b>博主回复</b>{{ m.reply }}</div>
             <div v-if="replying === m.id" class="reply-row">
               <input v-model="replyText" placeholder="写下回复…" maxlength="500" @keyup.enter="saveReply(m)" />
-              <button type="button" class="g-btn--sm g-btn--primary" @click="saveReply(m)">保存</button>
-              <button type="button" class="g-btn--sm" @click="replying = null">取消</button>
+              <GlassButton class="msg-reply-save" plain :width="52" :height="28" :radius="9" @click="saveReply(m)">保存</GlassButton>
+              <GlassButton class="msg-reply-cancel" plain :width="52" :height="28" :radius="9" @click="replying = null">取消</GlassButton>
             </div>
             <div class="msg-ops">
-              <button v-if="m.status !== 'approved'" type="button" class="g-btn--sm g-btn--primary" @click="setStatus(m, 'approved')">通过</button>
-              <button v-if="m.status !== 'pending'" type="button" class="g-btn--sm" @click="setStatus(m, 'pending')">退回待审</button>
-              <button v-if="m.status !== 'spam'" type="button" class="g-btn--sm" @click="setStatus(m, 'spam')">标为垃圾</button>
-              <button type="button" class="g-btn--sm" @click="openReply(m)">{{ m.reply ? '改回复' : '回复' }}</button>
+              <GlassButton v-if="m.status !== 'approved'" class="msg-approve" plain :width="52" :height="28" :radius="9" @click="setStatus(m, 'approved')">通过</GlassButton>
+              <GlassButton v-if="m.status !== 'pending'" class="msg-back" plain :width="88" :height="28" :radius="9" @click="setStatus(m, 'pending')">退回待审</GlassButton>
+              <GlassButton v-if="m.status !== 'spam'" class="msg-spam" plain :width="88" :height="28" :radius="9" @click="setStatus(m, 'spam')">标为垃圾</GlassButton>
+              <GlassButton class="msg-open-reply" plain :width="72" :height="28" :radius="9" @click="openReply(m)">{{ m.reply ? '改回复' : '回复' }}</GlassButton>
               <span class="ops-spacer"></span>
               <button type="button" class="ghost-danger" @click="remove(m)">删除</button>
             </div>
@@ -149,3 +150,11 @@ onMounted(load)
     </DataState>
   </section>
 </template>
+
+<style scoped>
+/* vue-bits GlassButton 迁移（2026-12-08）：玻璃外观由组件承担，scoped 补墨色 */
+.msg-bulk-ok :deep(.gs-btn),
+.msg-reply-save :deep(.gs-btn),
+.msg-approve :deep(.gs-btn) { color: #dbe7ff; font-weight: 500; }
+.msg-bulk-spam :deep(.gs-btn) { color: #fca5a5; }
+</style>

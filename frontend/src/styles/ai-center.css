@@ -20,71 +20,42 @@
   --ai-muted: var(--ink-3);
   --ai-border: var(--hairline);
   --ai-accent: var(--accent);
-  --ai-accent-soft: rgba(10, 132, 255, .10);
+  --ai-accent-soft: var(--gbtn-tint-accent); /* 选中/微高亮底：与全站 accent 标签同一透明度 */
   --ai-danger: var(--danger);
   --ai-ok: var(--ok);
-  --ai-warn: #d99a35;
+  --ai-warn: var(--warn);
   --ai-r-sm: 8px;
   --ai-r-md: 12px;
   --ai-r-lg: 16px;
   --ai-shadow: 0 1px 2px rgba(16, 24, 40, .04);
 
-  /* 与其它分区同一套三列网格：图标栏 + 二级竖栏 + 内容 */
-  display: grid;
-  grid-template-columns: 72px 148px minmax(0, 1fr);
-  grid-template-areas: "icons rail main";
-  /* 不铺实色底：与其他页面共用 body 背景与环境光斑，
-     否则 AI 页看起来像另一套产品 */
+  /* v1.0：外壳统一为悬浮侧边栏 + 主区，AI 页共用同一结构，不再单独网格 */
   background: transparent;
   color: var(--ai-text);
 }
 
-.ai-scope .space-icons {
-  background: var(--rail-bg);
-  backdrop-filter: var(--gbtn-blur);
-  -webkit-backdrop-filter: var(--gbtn-blur);
-  box-shadow: inset -1px 0 0 var(--hairline);
-}
-.ai-scope .icon-brand {
-  background: var(--ai-accent); color: #fff;
-  box-shadow: none; border-radius: var(--ai-r-sm);
-}
-.ai-scope .icon-btn.on,
-.ai-scope .icon-btn:hover { background: var(--ai-bg); }
-.ai-scope .icon-foot a:hover,
-.ai-scope .icon-foot button:hover { background: var(--ai-bg); }
-
+/* 顶栏与全局 .space-top 同一材质（玻璃 + hairline 下描边），
+   不再单铺 --ai-card 实色 —— 那会让 AI 页看起来是另一套产品 */
 .ai-scope .space-top {
-  background: var(--ai-card);
-  backdrop-filter: none; -webkit-backdrop-filter: none;
+  background: var(--gbtn-bg);
+  -webkit-backdrop-filter: var(--glass-blur-thin); backdrop-filter: var(--glass-blur-thin);
   box-shadow: inset 0 -1px 0 var(--ai-border);
   padding: 12px 28px;
 }
 
-/* AI 中心顶部标签（替代原二级竖栏） */
-.ai-tabs {
-  display: flex; align-items: center; gap: 22px;
-  height: 48px; padding: 0 28px;
-  background: var(--ai-card);
-  border-bottom: 1px solid var(--ai-border);
-  overflow-x: auto; scrollbar-width: none;
-}
-.ai-tabs::-webkit-scrollbar { display: none; }
-.ai-tab {
-  position: relative; flex: none; height: 48px;
-  display: inline-flex; align-items: center;
-  font-size: 13px; color: var(--ai-muted);
-  text-decoration: none; transition: color .15s;
-}
-.ai-tab:hover { color: var(--ai-text); }
-.ai-tab.on { color: var(--ai-text); font-weight: 600; }
-.ai-tab.on::after {
-  content: ""; position: absolute; left: 0; right: 0; bottom: -1px;
-  height: 2px; border-radius: 2px; background: var(--ai-accent);
-}
-
 /* 页面容器：由各页面自己控制内边距与最大宽度 */
 .ai-scope .space-body { padding: 0; }
+
+/* 对话页要"填满剩余高度"。原先由页面自己写死 height: calc(100vh - 97px)，
+   而外壳顶栏实际是 60px，于是底部固定留一条 36px 空白（实测 900-864）。
+   改为让内容区用 flex 吃掉剩余高度，顶栏换行/换字号都不会再露出空隙。 */
+@media (min-width: 761px) {
+  .ai-scope .space-main { height: 100vh; }
+  .ai-scope .space-body {
+    flex: 1; min-height: 0; display: flex; flex-direction: column;
+    overflow-y: auto;
+  }
+}
 
 /* 卡片：与其他页面同一套玻璃材质（半透明 + 背景模糊 + rim 高光） */
 .ai-scope .card {
@@ -92,17 +63,18 @@
   border: none;
   border-radius: var(--ai-r-lg);
   box-shadow: var(--gbtn-rim), var(--gbtn-shadow);
-  backdrop-filter: var(--glass-blur-thin);
   -webkit-backdrop-filter: var(--glass-blur-thin);
+  backdrop-filter: var(--glass-blur-thin);
 }
 .ai-scope .hint { color: var(--ai-muted); }
 
-/* 控件统一：8px 小圆角、1px 边框、无悬浮光晕 */
+/* 控件统一：8px 小圆角、1px 边框、无悬浮光晕；底色用玻璃而不是实色白，
+   否则输入框在玻璃卡片上会变成一块不透光的补丁 */
 .ai-scope input,
 .ai-scope select,
 .ai-scope textarea {
   border-color: var(--ai-border);
-  background: var(--surface-raised);
+  background: var(--glass-bg-strong);
   color: var(--ai-text);
   border-radius: var(--ai-r-sm);
   box-shadow: none;
@@ -122,25 +94,19 @@
   color: var(--ai-text);
   font-size: 12.5px;
   padding: 7px 14px;
-  backdrop-filter: var(--gbtn-blur);
   -webkit-backdrop-filter: var(--gbtn-blur);
+  backdrop-filter: var(--gbtn-blur);
   transition: background .15s, color .15s;
 }
 .ai-scope .g-btn--sm:hover { background: var(--gbtn-bg-hover); transform: none; }
 .ai-scope .g-btn--sm:active { background: var(--gbtn-bg-on); transform: none; }
 .ai-scope .g-btn--sm.g-btn--primary {
-  background: var(--ai-accent); border-color: var(--ai-accent); color: #fff;
+  background: var(--ai-accent); border-color: var(--ai-accent); color: var(--accent-ink);
 }
 .ai-scope .g-btn--sm.g-btn--primary:hover { filter: brightness(1.06); }
 .ai-scope .g-btn--sm:disabled { opacity: .55; cursor: not-allowed; }
 
 @media (max-width: 760px) {
-  .ai-scope { grid-template-columns: 60px minmax(0, 1fr); grid-template-areas: "icons main"; }
-  .ai-tabs { padding: 0 16px; gap: 18px; }
   .ai-scope .space-top { padding: 10px 16px; }
 }
-
-/* 顶栏旧组件（时钟 + 全局搜索）与 AI 中心无关，隐藏以聚焦对话/配置 */
-/* 顶部时钟与全局搜索：AI 页同样显示，不再单独隐藏 */
-.ai-tabs { border-bottom: 1px solid var(--ai-border); }
 .ai-scope .space-body { border-top: 1px solid var(--ai-border); }

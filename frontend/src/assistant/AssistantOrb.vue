@@ -48,14 +48,22 @@ const target = {
 }
 const cur = { ...target }
 
+/* 8 态预设：每态都在"环转速 / 等离体强度 / 外辉光 / 粒子密度"上各不相同，
+   肉眼可区分；不新增 uniform、不改 shader，也不引入任何 WebGL 依赖。
+   `speaking` 是 `responding` 的旧名别名（旧 chunk 仍在跑时不会掉回 idle）。 */
 const STATUS_PRESET = {
-  idle:      { energy: 0.34, spin: 0.30, plasma: 0.30, glow: 0.24, particleIn: 0.00, alert: 0 },
-  listening: { energy: 0.55, spin: 0.55, plasma: 0.45, glow: 0.30, particleIn: 0.10, alert: 0 },
-  thinking:  { energy: 0.72, spin: 1.45, plasma: 1.35, glow: 0.38, particleIn: 0.55, alert: 0 },
-  speaking:  { energy: 0.88, spin: 0.85, plasma: 1.00, glow: 0.44, particleIn: 0.22, alert: 0 },
-  success:   { energy: 1.00, spin: 0.40, plasma: 0.50, glow: 0.52, particleIn: 0.00, alert: 0 },
-  error:     { energy: 0.60, spin: 1.80, plasma: 1.60, glow: 0.40, particleIn: 0.35, alert: 1 },
+  idle:         { energy: 0.34, spin: 0.30, plasma: 0.30, glow: 0.24, particleIn: 0.00, alert: 0 },
+  listening:    { energy: 0.55, spin: 0.55, plasma: 0.45, glow: 0.30, particleIn: 0.10, alert: 0 },
+  thinking:     { energy: 0.72, spin: 1.45, plasma: 1.35, glow: 0.38, particleIn: 0.55, alert: 0 },
+  responding:   { energy: 0.88, spin: 0.85, plasma: 1.00, glow: 0.44, particleIn: 0.22, alert: 0 },
+  success:      { energy: 1.00, spin: 0.40, plasma: 0.50, glow: 0.52, particleIn: 0.00, alert: 0 },
+  error:        { energy: 0.60, spin: 1.80, plasma: 1.60, glow: 0.40, particleIn: 0.35, alert: 1 },
+  /* 问候：低转速 + 强外辉光（缓慢呼吸感），不抢注意力 */
+  greeting:     { energy: 0.46, spin: 0.22, plasma: 0.55, glow: 0.62, particleIn: 0.04, alert: 0 },
+  /* 通知：环速短促提升 + 粒子密度高，像"轻轻敲一下" */
+  notification: { energy: 0.80, spin: 1.90, plasma: 0.72, glow: 0.34, particleIn: 0.62, alert: 0 },
 }
+STATUS_PRESET.speaking = STATUS_PRESET.responding     // 旧名兼容别名
 
 function applyPreset(status) {
   const p = STATUS_PRESET[status] || STATUS_PRESET.idle

@@ -4,6 +4,7 @@ import { ref, computed, onMounted } from 'vue'
 import { api, asList, errOf } from '../../api/client'
 import DataState from '../../components/ui/DataState.vue'
 import { confirmAsk } from '../../composables/useConfirm'
+import GlassButton from '../../components/vue-bits/GlassButton.vue'
 
 const rows = ref([])
 const state = ref('loading')
@@ -42,7 +43,7 @@ onMounted(load)
   <section class="panel">
     <header class="panel-head">
       <div><h2>订阅者</h2><p class="hint">{{ rows.length }} 人</p></div>
-      <button type="button" class="g-btn" @click="exportCsv">导出 CSV</button>
+      <GlassButton class="sub-export" :width="80" :height="30" :radius="10" @click="exportCsv">导出 CSV</GlassButton>
     </header>
     <div class="toolbar">
       <input v-model="query" type="search" placeholder="搜索邮箱…" />
@@ -55,9 +56,14 @@ onMounted(load)
           <div class="row-main"><b>{{ s.email }}</b>
             <span class="row-meta"><em>{{ (s.created_at || '').slice(0, 16).replace('T', ' ') }}</em></span>
           </div>
-          <div class="row-ops"><button type="button" class="danger g-btn--sm" @click="remove(s)">删除</button></div>
+          <div class="row-ops"><GlassButton class="sub-del" plain :width="52" :height="28" :radius="9" @click="remove(s)">删除</GlassButton></div>
         </li>
       </ul>
     </DataState>
   </section>
 </template>
+
+<style scoped>
+/* vue-bits GlassButton 迁移（2026-12-08）：玻璃外观由组件承担，scoped 补墨色 */
+.sub-del :deep(.gs-btn) { color: #fca5a5; }
+</style>

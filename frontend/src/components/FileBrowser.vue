@@ -5,6 +5,7 @@
 import { ref, onMounted } from 'vue'
 import { api, asList, errOf, accessToken } from '../api/client'
 import DataState from './ui/DataState.vue'
+import GlassButton from '../components/vue-bits/GlassButton.vue'
 import { confirmAsk } from '../composables/useConfirm'
 
 const props = defineProps({ title: { type: String, default: '云文件' } })
@@ -14,6 +15,8 @@ const state = ref('loading')
 const q = ref('')
 const onlyStar = ref(false)
 const busy = ref(false)
+const fileInput = ref(null)
+const pickClick = () => fileInput.value?.click()
 const note = ref('')
 
 const fmtSize = n => n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB'
@@ -26,7 +29,9 @@ const load = async () => {
   const r = await api('/api/cloud/files?' + params)
   if (!r.ok) { state.value = 'error'; return }
   files.value = asList(r.data)
-  state.value = 'ok'
+  // DataState 只在 'empty' 分支渲染空状态文案；早先恒为 'ok'，
+  // 空云盘时既不显示占位也没有可操作提示，页面看起来是坏的。
+  state.value = files.value.length ? 'ok' : 'empty'
 }
 
 const upload = async e => {
@@ -78,16 +83,17 @@ onMounted(load)
       <div><h2>{{ title }}</h2><p class="hint">{{ files.length }} 个文件 · 单文件上限 20 MB</p></div>
       <div class="panel-ops">
         <button type="button" class="chip" :class="{ 'is-active': onlyStar }" @click="onlyStar = !onlyStar; load()">只看收藏</button>
-        <label class="g-btn g-btn--primary">
+        <GlassButton class="fb-upload" :width="88" :height="30" :radius="10"
+                     :disabled="busy" @click="pickClick">
           {{ busy ? '上传中…' : '上传文件' }}
-          <input type="file" hidden :disabled="busy" @change="upload" />
-        </label>
+        </GlassButton>
+        <input ref="fileInput" type="file" hidden :disabled="busy" @change="upload" />
       </div>
     </header>
 
     <div class="toolbar">
       <input v-model="q" type="search" placeholder="按文件名搜索…" @keyup.enter="load" />
-      <button type="button" class="g-btn--sm" @click="load">搜索</button>
+      <GlassButton class="fb-search" :width="52" :height="28" :radius="9" @click="load">搜索</GlassButton>
       <span v-if="note" class="hint inline-note">{{ note }}</span>
     </div>
 
@@ -101,11 +107,18 @@ onMounted(load)
             <span>{{ fmtSize(f.size) }} · {{ f.mime || '未知类型' }} · {{ (f.created_at || '').slice(0, 16).replace('T', ' ') }}</span>
           </div>
           <div class="row-ops">
-            <button type="button" class="g-btn--sm" @click="download(f)">下载</button>
-            <button type="button" class="danger g-btn--sm" @click="remove(f)">删除</button>
+            <GlassButton class="fb-dl" plain :width="52" :height="26" :radius="8" @click="download(f)">下载</GlassButton>
+            <GlassButton class="fb-del" plain :width="52" :height="26" :radius="8" @click="remove(f)">删除</GlassButton>
           </div>
         </li>
       </ul>
     </DataState>
   </section>
 </template>
+
+<style scoped>
+/* vue-bits GlassSurface 迁移（2026-12-08）：玻璃外观由组件承担，scoped 补墨色 */
+.fb-upload :deep(.gs-btn),
+.fb-search :deep(.gs-btn) { color: #dbe7ff; font-weight: 500; }
+.fb-del :deep(.gs-btn) { color: #fca5a5; }
+</style>

@@ -15,6 +15,7 @@
 set -uo pipefail
 
 PORT="${PORT:-3002}"
+HOST="${HOST:-0.0.0.0}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 RUN_DIR="$ROOT/.run"
 PID_FILE="$RUN_DIR/dev-$PORT.pid"
@@ -106,7 +107,7 @@ cmd_start() {
   cd "$ROOT" || die "无法进入 $ROOT"
   # 注意：Git Bash 的 nohup 对 Windows 原生进程不可靠，父会话结束时子进程可能被回收。
   # 因此本脚本适用于「会话内启停 + 端口归属校验」，长期常驻请用 scripts/dev.bat。
-  nohup "$PY" -m uvicorn app.main:app --host 127.0.0.1 --port "$PORT" \
+  nohup "$PY" -m uvicorn app.main:app --host "$HOST" --port "$PORT" \
     >"$LOG_FILE" 2>&1 &
   local newpid=$!
   echo "$newpid" > "$PID_FILE"

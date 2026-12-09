@@ -4,6 +4,7 @@ import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, asList } from '../../api/client'
 import DataState from '../../components/ui/DataState.vue'
+import GlassButton from '../../components/vue-bits/GlassButton.vue'
 
 const router = useRouter()
 const stats = ref(null)
@@ -53,7 +54,7 @@ onMounted(load)
   <section class="panel">
     <header class="panel-head">
       <div><h2>网站概览</h2><p class="hint">数字与待处理事项</p></div>
-      <button type="button" class="g-btn" @click="load">刷新</button>
+      <GlassButton class="ov-refresh" :width="52" :height="30" :radius="10" @click="load">刷新</GlassButton>
     </header>
 
     <DataState :state="state" @retry="load">

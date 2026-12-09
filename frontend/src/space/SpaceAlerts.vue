@@ -6,6 +6,7 @@
  */
 import { ref, computed, onMounted, inject } from 'vue'
 import { api, asList, errOf } from '../api/client'
+import GlassButton from '../components/vue-bits/GlassButton.vue'
 
 const LEVELS = { high: '高', medium: '中', info: '提示' }
 const STATUS = [
@@ -130,9 +131,9 @@ onMounted(async () => { await loadProjects(); await load() })
         <h2>提醒</h2>
         <p class="hint">计划风险体检结果；忽略后同一周期内不会重复提醒。</p>
       </div>
-      <button type="button" class="g-btn--sm" :disabled="acting" @click="scan">
+      <GlassButton class="al-scan" :width="84" :height="30" :radius="10" :disabled="acting" @click="scan">
         {{ acting ? '处理中…' : '立即体检' }}
-      </button>
+      </GlassButton>
     </div>
 
     <div class="card filter-card">
@@ -155,7 +156,7 @@ onMounted(async () => { await loadProjects(); await load() })
           <span class="lv-medium">中 {{ counts.medium }}</span>
           <span class="lv-info">提示 {{ counts.info }}</span>
           <span class="muted">待处理总计 {{ openTotal }}</span>
-          <button type="button" class="link-btn" @click="resetFilter">重置</button>
+          <button type="button" class="link-btn" data-plain @click="resetFilter">重置</button>
         </div>
       </div>
     </div>
@@ -169,9 +170,10 @@ onMounted(async () => { await loadProjects(); await load() })
           <input type="checkbox" :checked="allChecked" :disabled="!selectable.length || acting" @change="toggleAll" />
           全选当前已显示
         </label>
-        <button type="button" class="g-btn--sm" :disabled="!checked.length || acting" @click="doDismiss(checked)">
+        <GlassButton class="al-batch" plain :width="116" :height="30" :radius="10"
+                     :disabled="!checked.length || acting" @click="doDismiss(checked)">
           批量忽略（{{ checked.length }}）
-        </button>
+        </GlassButton>
       </div>
 
       <ul class="alert-list">
@@ -196,7 +198,8 @@ onMounted(async () => { await loadProjects(); await load() })
             </div>
           </div>
 
-          <button v-if="dismissable(a)" type="button" class="g-btn--sm row-dismiss" :disabled="acting" @click="doDismiss([a.id])">忽略</button>
+          <GlassButton v-if="dismissable(a)" class="row-dismiss" plain :width="52" :height="26" :radius="9"
+                       :disabled="acting" @click="doDismiss([a.id])">忽略</GlassButton>
         </li>
         <li v-if="loading" class="hint pad">正在加载…</li>
         <li v-else-if="!items.length" class="hint pad">暂无风险提醒</li>
@@ -204,9 +207,10 @@ onMounted(async () => { await loadProjects(); await load() })
 
       <div class="list-foot">
         <span class="hint">最多取回最近 {{ MAX_ITEMS }} 条（接口上限）</span>
-        <button v-if="hasMore" type="button" class="g-btn--sm" @click="shown += PAGE">
+        <GlassButton v-if="hasMore" class="al-morebtn" plain :width="112" :height="30" :radius="10"
+                     @click="shown += PAGE">
           加载更多（{{ Math.min(PAGE, total - shown) }}）
-        </button>
+        </GlassButton>
         <span v-else-if="total > PAGE" class="hint">已显示全部 {{ total }} 条</span>
       </div>
     </div>
@@ -223,17 +227,10 @@ onMounted(async () => { await loadProjects(); await load() })
   border: 1px solid var(--ai-border, #E8EAF0);
   border-radius: var(--ai-r-lg, 16px);
   box-shadow: var(--ai-shadow, 0 1px 2px rgba(16, 24, 40, .04));
-  backdrop-filter: none; -webkit-backdrop-filter: none;
+  -webkit-backdrop-filter: none; backdrop-filter: none;
 }
-.alerts-page button.g-btn--sm {
-  border: 1px solid var(--ai-border, #E8EAF0);
-  border-radius: var(--ai-r-sm, 8px);
-  background: var(--ai-card, #FFFFFF);
-  color: var(--ai-text, #20242C);
-  box-shadow: none; font-size: 12.5px;
-}
-.alerts-page button.g-btn--sm:hover:not(:disabled) { background: var(--ai-bg, #F7F8FA); transform: none; }
-.alerts-page button.g-btn--sm:disabled { opacity: .5; cursor: not-allowed; }
+/* g-btn--sm 配方已随按钮迁移到 vue-bits GlassButton 移除；
+   玻璃外观由组件承担，scoped 只保留布局类 */
 
 .filter-card { margin-bottom: 14px; padding: 16px 18px; }
 .filter-grid { display: grid; grid-template-columns: 180px 150px minmax(0, 1fr); gap: 16px; align-items: end; }
@@ -290,6 +287,5 @@ input[type="checkbox"] { width: 14px; height: 14px; accent-color: var(--ai-accen
 @media (max-width: 760px) {
   .filter-grid { grid-template-columns: 1fr; }
   .alert-row { gap: 8px; }
-  .row-dismiss { padding: 5px 10px; }
 }
 </style>

@@ -8,6 +8,7 @@ import { api, asList, errOf } from '../../api/client'
 import DataState from '../../components/ui/DataState.vue'
 import PlaylistDialog from '../../components/music/PlaylistDialog.vue'
 import { confirmAsk } from '../../composables/useConfirm'
+import GlassButton from '../../components/vue-bits/GlassButton.vue'
 
 const playlists = ref([])
 const tracks = ref([])
@@ -77,7 +78,7 @@ onMounted(load)
   <section class="panel">
     <header class="panel-head">
       <div><h2>歌单</h2><p class="hint">公开页只展示与播放；歌单在这里维护，删除歌单不会删除歌曲</p></div>
-      <button type="button" class="g-btn--sm g-btn--primary" @click="openCreate">新建歌单</button>
+      <GlassButton class="mpl-new" :width="88" :height="30" :radius="10" @click="openCreate">新建歌单</GlassButton>
     </header>
 
     <DataState :state="state" empty-text="还没有歌单，点右上新建。" @retry="load">
@@ -90,11 +91,11 @@ onMounted(load)
             <span class="hint">{{ p.count }} 首 · 创建于 {{ (p.created_at || '').slice(0, 10) }}</span>
           </div>
           <div class="row-ops">
-            <button type="button" class="g-btn--sm" @click="openFor = openFor === p.id ? null : p.id">
+            <GlassButton class="mpl-manage" plain :width="88" :height="28" :radius="9" @click="openFor = openFor === p.id ? null : p.id">
               {{ openFor === p.id ? '收起' : '管理曲目' }}
-            </button>
-            <button type="button" class="g-btn--sm" @click="openRename(p)">重命名</button>
-            <button type="button" class="danger g-btn--sm" @click="removePlaylist(p)">删除</button>
+            </GlassButton>
+            <GlassButton class="mpl-rename" plain :width="72" :height="28" :radius="9" @click="openRename(p)">重命名</GlassButton>
+            <GlassButton class="mpl-del" plain :width="52" :height="28" :radius="9" @click="removePlaylist(p)">删除</GlassButton>
           </div>
         </li>
       </ul>
@@ -106,7 +107,7 @@ onMounted(load)
             <option value="">选择曲目…</option>
             <option v-for="t in candidates" :key="t.id" :value="t.id">{{ t.title }} · {{ fmt(t.duration) }}</option>
           </select>
-          <button type="button" class="g-btn--sm g-btn--primary" :disabled="!pick" @click="addTrack">加入歌单</button>
+          <GlassButton class="mpl-add" :width="88" :height="28" :radius="9" :disabled="!pick" @click="addTrack">加入歌单</GlassButton>
           <span class="hint">{{ candidates.length }} 首可加入</span>
         </div>
         <ul class="rows">
@@ -116,7 +117,7 @@ onMounted(load)
               <span class="hint">{{ t.artist || '未知艺术家' }} · {{ fmt(t.duration) }}<template v-if="t.visibility !== 'public'"> · 私密曲目（公开页不显示）</template></span>
             </div>
             <div class="row-ops">
-              <button type="button" class="danger g-btn--sm" @click="removeTrack(t)">移出</button>
+              <GlassButton class="mpl-remove" plain :width="52" :height="28" :radius="9" @click="removeTrack(t)">移出</GlassButton>
             </div>
           </li>
           <li v-if="!current.tracks.length" class="hint" style="padding: 8px 2px;">这个歌单还没有曲目。</li>
@@ -130,3 +131,12 @@ onMounted(load)
                     @save="saveDialog" @close="dialog.open = false" />
   </section>
 </template>
+
+<style scoped>
+/* vue-bits GlassButton 迁移（2026-12-08）：玻璃外观由组件承担，scoped 补墨色 */
+/* 注：曲目选择 <select class="g-btn--sm"> 非按钮，按任务范围保留原样 */
+.mpl-new :deep(.gs-btn),
+.mpl-add :deep(.gs-btn) { color: #dbe7ff; font-weight: 500; }
+.mpl-del :deep(.gs-btn),
+.mpl-remove :deep(.gs-btn) { color: #fca5a5; }
+</style>

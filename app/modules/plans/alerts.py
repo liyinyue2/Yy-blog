@@ -11,6 +11,7 @@
 扫描本身是幂等的：同一天重复调用 `scan()` 只会返回 skipped，不新增行。
 """
 import json
+import logging
 from datetime import date
 
 from app.core.audit import audit_log
@@ -18,7 +19,17 @@ from app.core.database import db
 from app.modules.plans import analysis
 from app.modules.plans import service as plan_service
 
+logger = logging.getLogger(__name__)
+
 LEVEL_ORDER = {"high": 0, "medium": 1, "info": 2}
+
+# 风险种类 → 播报种类。**只做映射，不新增扫描**：
+# 任务临期/逾期这两类本来就由下面的 8 类风险算出来，
+# 再自己起一个定时器去算一遍会得出两套口径。
+RISK_KIND = {
+    "task_due_soon": "task_due_soon",
+    "task_overdue": "task_overdue",
+}
 
 
 def _window(kind: str, gap: dict, today: date) -> str:
@@ -74,6 +85,8 @@ def scan(project_id: int | None = None) -> dict:
                 created += 1
                 fresh.append({"project_id": int(p["id"]), "kind": g["kind"],
                               "level": g["level"], "title": g["title"]})
+                _announce(int(p["id"]), p["name"], g, int(cur.lastrowid or 0),
+                          len(data.get("gaps") or []))
             else:
                 skipped += 1
     conn.commit()
@@ -81,6 +94,46 @@ def scan(project_id: int | None = None) -> dict:
         audit_log("plan-alert-scan", f"scanned={scanned} created={created}")
     return {"scanned": scanned, "created": created, "skipped": skipped,
             "new_alerts": fresh[:10]}
+
+
+def _announce(project_id: int, project_name: str, gap: dict, alert_id: int,
+              gap_count: int) -> None:
+    """新提醒 → 一条播报事件（**复用已有 30 分钟体检，不新增扫描任务**）。
+
+    - `level='high'` → `project_risk`，`source_ref` 指向 alert id；
+    - 任务临期/逾期 → `task_due_soon` / `task_overdue`。
+    同一 alert 只会播一次：窗口就是 alert id（行不会被复用）。
+
+    播报失败只记 warning：体检的结果已经落库，不能因为"说不出来"而回滚风险。
+    """
+    try:
+        from app.modules.assistant import events as assistant_events
+
+        uid = assistant_events.default_user_id()
+        if uid <= 0:
+            return
+        evidence = gap.get("evidence") or {}
+        tasks = gap.get("tasks") or []
+        kind = "project_risk" if gap.get("level") == "high" \
+            else RISK_KIND.get(gap.get("kind") or "")
+        if not kind:
+            return
+        if kind == "project_risk":
+            payload = {"project_id": int(project_id), "project": project_name,
+                       "gap_count": int(gap_count or 0), "title": gap.get("title") or "",
+                       "level": gap.get("level") or ""}
+        else:
+            payload = {"project_id": int(project_id), "project": project_name,
+                       "count": int(evidence.get("count") or 0),
+                       "max_days": int(evidence.get("max_days") or 0),
+                       "min_days": int(evidence.get("min_days") or 0),
+                       "content": (tasks[0].get("content") if tasks else "") or ""}
+        assistant_events.emit(
+            uid, kind, scope=f"alert:{alert_id}", window=str(alert_id),
+            payload=payload, source_type="plan_alert", source_ref=str(alert_id))
+    except Exception:                                  # noqa: BLE001
+        logger.warning("assistant: 风险播报失败 project_id=%s alert=%s",
+                       project_id, alert_id, exc_info=True)
 
 
 def list_alerts(project_id: int = 0, status: str = "open", limit: int = 50) -> dict:

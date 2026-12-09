@@ -41,7 +41,53 @@ class ConversationBody(BaseModel):
 
 class ChatBody(BaseModel):
     conversation_id: int = Field(ge=1)
-    content: str = Field(min_length=1, max_length=MAX_CONTENT)
+    content: str = Field(default="", max_length=MAX_CONTENT)
+    # 重新生成：指向要重做的那条助手消息。给了它就**不新增用户消息**，
+    # 而是删掉这条及其之后的全部消息，用原来那一轮的用户消息重新请求。
+    regenerate_message_id: int = Field(default=0, ge=0)
+
+
+class ProactiveBody(BaseModel):
+    event_id: int = Field(ge=1)
+
+
+def _resolve_regenerate(conn, cid: int, mid: int) -> tuple[int, int]:
+    """把 `regenerate_message_id` 解析成 (目标助手消息 id, 该轮用户消息 id)。
+
+    为什么允许"目标不存在"：用户连点两下时，第一次请求已经把那条旧助手消息
+    删掉并重新生成；第二次请求带的是旧 id。这时退化成"最后一条助手消息"，
+    结果仍是"这一轮只有 1 条回复"，而不是给用户一个 404。
+    """
+    row = conn.execute("SELECT id, role, origin FROM ai_messages WHERE id = ? AND conversation_id = ?",
+                       (int(mid), int(cid))).fetchone()
+    if row is None:
+        row = conn.execute(
+            "SELECT id, role, origin FROM ai_messages WHERE conversation_id = ? AND role = 'assistant'"
+            " AND COALESCE(origin, '') <> 'proactive' ORDER BY id DESC LIMIT 1",
+            (int(cid),)).fetchone()
+        if row is None:
+            raise HTTPException(status_code=400, detail="没有可以重新生成的回复")
+    if row["role"] != "assistant":
+        raise HTTPException(status_code=400, detail="只能重新生成助手消息")
+    if (row["origin"] or "") == "proactive":
+        # 主动消息重生成会再烧一次模型调用，而且它本来就"一次性"，不给这个入口
+        raise HTTPException(status_code=400, detail="主动消息不支持重新生成")
+    # 重生成是"截断该轮并重写"，不是"原地替换一条"。若目标后面还有消息，
+    # 直接执行会把后续轮次一起删掉——历史对话里的每一条都有重新生成按钮，
+    # 点旧消息造成整段对话消失属于数据丢失，必须在服务端挡住。
+    later = conn.execute(
+        "SELECT COUNT(*) AS n FROM ai_messages WHERE conversation_id = ? AND id > ?",
+        (int(cid), int(row["id"]))).fetchone()["n"]
+    if later:
+        raise HTTPException(status_code=400, detail="只能重新生成最后一条回复")
+    target = int(row["id"])
+    turn = conn.execute(
+        "SELECT MAX(id) AS m FROM ai_messages WHERE conversation_id = ? AND role = 'user' AND id < ?",
+        (int(cid), target)).fetchone()
+    turn_user = int((turn["m"] if turn else 0) or 0)
+    if turn_user <= 0:
+        raise HTTPException(status_code=400, detail="找不到这条回复对应的用户消息")
+    return target, turn_user
 
 
 def _get_conversation(cid: int):
@@ -84,6 +130,70 @@ def delete_conversation(cid: int, request: Request, user: dict = Depends(require
     return {"ok": True, "deleted": cid}
 
 
+@router.post("/conversations/{cid}/proactive")
+def inject_proactive(cid: int, body: ProactiveBody, request: Request,
+                     user: dict = Depends(require_admin)):
+    """把一条已完成文字生成的主动事件写进对话流（P3.0 S4）。
+
+    为什么要落 `ai_messages` 而不是让前端自己塞一条假消息：
+    刷新页面后这条消息必须还在，且必须能区分它不是"回答"——所以
+    `origin='proactive'` + `event_id` 入库，前端只负责加一个「主动」标签。
+
+    幂等：同一个 `event_id` 重复调用只返回已有那条（`duplicate=True`），
+    不会在对话里堆出第二条；调用成功后顺手 ack 事件，避免轮询再次投递。
+    """
+    _get_conversation(cid)
+    from app.modules.assistant import events as assistant_events
+
+    uid = int((user or {}).get("id") or 0)
+    event = assistant_events.get(uid, int(body.event_id))
+    if event is None:
+        raise HTTPException(status_code=404, detail="事件不存在")
+
+    conn = db.conn()
+    existing = conn.execute(
+        "SELECT id, content FROM ai_messages WHERE conversation_id = ? AND event_id = ?"
+        " AND origin = 'proactive' ORDER BY id LIMIT 1", (int(cid), int(body.event_id))).fetchone()
+    if existing is not None:
+        assistant_events.ack(uid, int(body.event_id))
+        return {"ok": True, "duplicate": True,
+                "message": {"id": int(existing["id"]), "role": "assistant",
+                            "content": existing["content"], "origin": "proactive",
+                            "event_id": int(body.event_id)}}
+
+    text = (event.get("text") or "").strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="该事件还没有可显示的文字")
+
+    # 同文去重：主动事件按 event_id 幂等，但同一段提醒文本可能被调度器
+    # 反复生成、每次带新的 event_id。90 分钟内已发过同样内容就不再堆一条，
+    # 否则对话流里会出现连续 5 条一模一样的「主动」消息。
+    recent = conn.execute(
+        "SELECT id, content FROM ai_messages WHERE conversation_id = ? AND origin = 'proactive'"
+        " AND content = ? AND created_at >= datetime('now','localtime','-90 minutes')"
+        " ORDER BY id DESC LIMIT 1", (int(cid), text[:MAX_CONTENT])).fetchone()
+    if recent is not None:
+        assistant_events.ack(uid, int(body.event_id))
+        return {"ok": True, "duplicate": True,
+                "message": {"id": int(recent["id"]), "role": "assistant",
+                            "content": recent["content"], "origin": "proactive",
+                            "event_id": int(body.event_id)}}
+    cur = conn.execute(
+        "INSERT INTO ai_messages (conversation_id, role, content, origin, event_id)"
+        " VALUES (?, 'assistant', ?, 'proactive', ?)",
+        (int(cid), text[:MAX_CONTENT], int(body.event_id)))
+    conn.execute("UPDATE ai_conversations SET updated_at=datetime('now','localtime') WHERE id=?",
+                 (int(cid),))
+    conn.commit()
+    assistant_events.ack(uid, int(body.event_id))
+    audit_log("ai-chat-proactive", f"conv={cid} event={body.event_id}",
+              client_ip(request), user=user["username"])
+    return {"ok": True, "duplicate": False,
+            "message": {"id": int(cur.lastrowid), "role": "assistant", "content": text,
+                        "origin": "proactive", "event_id": int(body.event_id)},
+            "event": event}
+
+
 @router.get("/conversations/{cid}/messages")
 def list_messages(cid: int, user: dict = Depends(require_admin)):
     """历史消息。助手消息会带上该轮的工具调用轨迹（刷新后也能看到"做了什么"）。
@@ -94,7 +204,7 @@ def list_messages(cid: int, user: dict = Depends(require_admin)):
     _get_conversation(cid)
     conn = db.conn()
     rows = [dict(r) for r in conn.execute(
-        "SELECT id, role, content, created_at FROM ai_messages"
+        "SELECT id, role, content, created_at, origin, event_id FROM ai_messages"
         " WHERE conversation_id = ? ORDER BY id ASC", (cid,)).fetchall()]
     calls = [dict(r) for r in conn.execute(
         "SELECT * FROM ai_tool_calls WHERE conversation_id = ? ORDER BY id ASC",
@@ -261,26 +371,41 @@ def chat(body: ChatBody, request: Request, user: dict = Depends(require_admin)):
         raise HTTPException(status_code=429, detail="AI 请求太频繁，请一分钟后再试")
 
     _get_conversation(body.conversation_id)
-    content = body.content.strip()
     conn = db.conn()
-    for attempt in (1, 2):
-        try:
-            conn.execute(
-                "INSERT INTO ai_messages (conversation_id, role, content) VALUES (?,?,?)",
-                (body.conversation_id, "user", content[:MAX_CONTENT]))
-            break
-        except sqlite3.OperationalError:
-            # 写锁竞争（Agent 线程池与请求线程并发写 WAL）：回滚残留事务后重试一次
-            conn.rollback()
-            if attempt == 2:
-                raise HTTPException(status_code=503, detail="数据库繁忙，请稍后重试")
-            time.sleep(0.3)
-    # 首条消息自动作为会话标题
-    title_row = conn.execute(
-        "SELECT title FROM ai_conversations WHERE id = ?", (body.conversation_id,)).fetchone()
-    if title_row and title_row["title"] == "新的对话":
-        conn.execute("UPDATE ai_conversations SET title = ? WHERE id = ?",
-                     (content[:60], body.conversation_id))
+    regen = int(body.regenerate_message_id or 0)
+    turn_user = 0
+    if regen:
+        target, turn_user = _resolve_regenerate(conn, body.conversation_id, regen)
+        # 删掉这条助手消息及其之后的一切（含可能的半截回复），历史截止到用户那一轮
+        conn.execute("DELETE FROM ai_messages WHERE conversation_id = ? AND id >= ?",
+                     (body.conversation_id, target))
+        conn.commit()
+        content = ""
+        audit_log("ai-chat-regenerate", f"conv={body.conversation_id} message={target}",
+                  ip, user=user["username"])
+    else:
+        content = (body.content or "").strip()
+        if not content:
+            raise HTTPException(status_code=400, detail="消息不能为空")
+    if not regen:
+        for attempt in (1, 2):
+            try:
+                conn.execute(
+                    "INSERT INTO ai_messages (conversation_id, role, content) VALUES (?,?,?)",
+                    (body.conversation_id, "user", content[:MAX_CONTENT]))
+                break
+            except sqlite3.OperationalError:
+                # 写锁竞争（Agent 线程池与请求线程并发写 WAL）：回滚残留事务后重试一次
+                conn.rollback()
+                if attempt == 2:
+                    raise HTTPException(status_code=503, detail="数据库繁忙，请稍后重试")
+                time.sleep(0.3)
+        # 首条消息自动作为会话标题
+        title_row = conn.execute(
+            "SELECT title FROM ai_conversations WHERE id = ?", (body.conversation_id,)).fetchone()
+        if title_row and title_row["title"] == "新的对话":
+            conn.execute("UPDATE ai_conversations SET title = ? WHERE id = ?",
+                         (content[:60], body.conversation_id))
     history = conn.execute(
         "SELECT role, content FROM ai_messages WHERE conversation_id = ?"
         " ORDER BY id DESC LIMIT ?", (body.conversation_id, MAX_HISTORY)).fetchall()
@@ -288,16 +413,25 @@ def chat(body: ChatBody, request: Request, user: dict = Depends(require_admin)):
                  (body.conversation_id,))
     conn.commit()
 
-    upstream_messages = [{"role": "system", "content": SYSTEM_PROMPT}]
-    upstream_messages += [{"role": r["role"], "content": r["content"]}
-                          for r in reversed(history)]
+    # P3.0：只注入用户**确认过**的记忆（active），reply_style 影响措辞；
+    # 读取失败一律按"无记忆 + 默认风格"降级，绝不因为个性化把聊天打挂。
+    try:
+        from app.modules.assistant import memory as assistant_memory
+        from app.modules.assistant import settings_store as assistant_settings
+        memos = assistant_memory.prompt_items(int(user["id"]))
+        style = str(assistant_settings.get(int(user["id"])).get("reply_style") or "concise")
+    except Exception:                                    # noqa: BLE001
+        memos, style = [], "concise"
 
     conversation_id = body.conversation_id
 
-    # Agent 模式：注入工具 schema 与工具调用循环；关闭后退化为纯文本聊天
+    # Agent 模式：注入工具 schema 与工具调用循环；关闭后退化为纯文本聊天。
+    # 先定 agent_on 再组系统提示：纯文本模式没有工具执行循环，
+    # 若仍把工具名写进提示词，模型会以为自己能查库/写入并声称已执行。
     agent_on = settings.AGENT_ENABLED and bool(registry.names())
-    if agent_on:
-        upstream_messages = context.build_messages(list(reversed(history)), registry.names())
+    tool_names = registry.names() if agent_on else []
+    upstream_messages = context.build_messages(list(reversed(history)), tool_names,
+                                               memories=memos, reply_style=style)
 
     def event_stream():
         full: list[str] = []
@@ -316,8 +450,15 @@ def chat(body: ChatBody, request: Request, user: dict = Depends(require_admin)):
             text = "".join(full)
             if text.strip():
                 c = db.conn()
+                if turn_user:
+                    # 重新生成的自愈：这一轮之后只允许存在 1 条助手消息。
+                    # 连点/并发时两个流都会走到这里，后到的先把先到的删掉再写，
+                    # 最终状态永远是"该轮 1 条回复"。
+                    c.execute("DELETE FROM ai_messages WHERE conversation_id = ? AND id > ?",
+                              (conversation_id, turn_user))
                 c.execute(
-                    "INSERT INTO ai_messages (conversation_id, role, content) VALUES (?,?,?)",
+                    "INSERT INTO ai_messages (conversation_id, role, content, origin)"
+                    " VALUES (?,?,?, 'assistant')",
                     (conversation_id, "assistant", text[:MAX_CONTENT * 2]))
                 c.execute("UPDATE ai_conversations SET updated_at=datetime('now','localtime') WHERE id=?",
                           (conversation_id,))

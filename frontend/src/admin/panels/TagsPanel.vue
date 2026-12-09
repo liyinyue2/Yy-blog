@@ -4,6 +4,7 @@ import { ref, computed, onMounted } from 'vue'
 import { api, asList, errOf } from '../../api/client'
 import DataState from '../../components/ui/DataState.vue'
 import { confirmAsk } from '../../composables/useConfirm'
+import GlassButton from '../../components/vue-bits/GlassButton.vue'
 
 const rows = ref([])
 const state = ref('loading')
@@ -49,7 +50,7 @@ onMounted(load)
 
     <form class="card inline-form" @submit.prevent="add">
       <input v-model="name" placeholder="新建标签名" maxlength="32" />
-      <button type="submit" class="g-btn--sm g-btn--primary">创建</button>
+      <GlassButton type="submit" class="tag-create" :width="52" :height="30" :radius="10">创建</GlassButton>
       <input v-model="query" type="search" placeholder="搜索标签…" />
       <span class="hint">{{ note }}</span>
     </form>
@@ -64,3 +65,8 @@ onMounted(load)
     </DataState>
   </section>
 </template>
+
+<style scoped>
+/* vue-bits GlassButton 迁移（2026-12-08）：玻璃外观由组件承担，scoped 补墨色 */
+.tag-create :deep(.gs-btn) { color: #dbe7ff; font-weight: 500; }
+</style>

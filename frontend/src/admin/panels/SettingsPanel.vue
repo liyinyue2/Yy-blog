@@ -8,6 +8,7 @@ import { ref, onMounted } from 'vue'
 import { api, errOf } from '../../api/client'
 import DataState from '../../components/ui/DataState.vue'
 import { FALLBACK } from '../../composables/useSettings'
+import GlassButton from '../../components/vue-bits/GlassButton.vue'
 
 const settings = ref({})
 const state = ref('loading')
@@ -57,7 +58,7 @@ onMounted(load)
           <div class="field"><label for="s-hm2">首页主标题（主体）</label><input id="s-hm2" v-bind="f('hero_main')" maxlength="40" /></div>
           <div class="field"><label for="s-sub">首页副标题</label><input id="s-sub" v-bind="f('hero_subline')" maxlength="120" /></div>
         </div>
-        <div class="set-foot"><button type="button" class="g-btn--sm g-btn--primary" @click="save('brand')">保存这一组</button><span class="hint">{{ saved.brand }}</span></div>
+        <div class="set-foot"><GlassButton class="set-save" :width="108" :height="30" :radius="10" @click="save('brand')">保存这一组</GlassButton><span class="hint">{{ saved.brand }}</span></div>
       </div>
 
       <div class="card set-group">
@@ -65,7 +66,7 @@ onMounted(load)
         <div class="field"><label for="s-intro">引言</label><input id="s-intro" v-bind="f('about_intro')" maxlength="200" /></div>
         <div class="field"><label for="s-content">正文（HTML，入库前服务端白名单清洗）</label>
           <textarea id="s-content" v-bind="f('about_content')" rows="6"></textarea></div>
-        <div class="set-foot"><button type="button" class="g-btn--sm g-btn--primary" @click="save('about')">保存这一组</button><span class="hint">{{ saved.about }}</span></div>
+        <div class="set-foot"><GlassButton class="set-save" :width="108" :height="30" :radius="10" @click="save('about')">保存这一组</GlassButton><span class="hint">{{ saved.about }}</span></div>
       </div>
 
       <div class="card set-group">
@@ -76,7 +77,7 @@ onMounted(load)
           <div class="field"><label for="s-qq">QQ</label><input id="s-qq" v-bind="f('social_qq')" /></div>
           <div class="field"><label for="s-dy">抖音</label><input id="s-dy" v-bind="f('social_douyin')" /></div>
         </div>
-        <div class="set-foot"><button type="button" class="g-btn--sm g-btn--primary" @click="save('social')">保存这一组</button><span class="hint">{{ saved.social }}</span></div>
+        <div class="set-foot"><GlassButton class="set-save" :width="108" :height="30" :radius="10" @click="save('social')">保存这一组</GlassButton><span class="hint">{{ saved.social }}</span></div>
       </div>
     </DataState>
   </section>
@@ -99,4 +100,7 @@ onMounted(load)
 .pick-item span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pick-item em { font-style: normal; font-size: 11.5px; color: var(--ink-3); }
 .pick-item input { width: 16px; height: 16px; accent-color: var(--accent); }
+
+/* vue-bits GlassButton 迁移（2026-12-08）：玻璃外观由组件承担，scoped 补墨色 */
+.set-save :deep(.gs-btn) { color: #dbe7ff; font-weight: 500; }
 </style>

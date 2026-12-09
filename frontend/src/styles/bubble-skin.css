@@ -1,0 +1,327 @@
+/* ============================================================================
+   Bubble UI 控件皮肤 · 深色数字空间
+   ----------------------------------------------------------------------------
+   设计原则（这一版是重做，不是调参）：
+   1. 玻璃 = 低不透明度白 + 模糊 + 亮边。不再用 92% 白底，否则在近黑场景上
+      就是一块贴上去的白板，这是上一版显脏的根因。
+   2. 油膜 = 三点极淡光谱（左上冷光 / 右上暖粉 / 底部青），强度 6%~10%。
+      上一版是一条 120° 斜向彩虹铺满整块，任何尺寸都像塑料。
+   3. 交互 = 提亮 + 阴影加深；不再整颗按钮位移放大，几十个控件同时抖很廉价。
+   4. 作用域 = .bubble-skin 子树（个人空间 / 登录门），公共博客没有该类。
+   ========================================================================== */
+
+/* ---------------------------------------------------------------- tokens */
+
+/* 浅色果冻玻璃是本站既有的设计语言（space-jelly 已定义层次），
+   皮肤只负责"控件表面"这一层：干净的雾白 + 亮边 + 一层极淡冷光。
+   刻意不用斜向彩虹铺满——那是上一版塑料感的来源。 */
+.bubble-skin {
+  --bsk-face:
+    radial-gradient(120% 90% at 20% -8%, rgba(140, 185, 255, .16), transparent 62%),
+    linear-gradient(180deg, rgba(255, 255, 255, .86), rgba(237, 242, 251, .62));
+  --bsk-panel-face:
+    radial-gradient(130% 90% at 16% -12%, rgba(130, 175, 255, .12), transparent 58%),
+    linear-gradient(180deg, rgba(255, 255, 255, .93), rgba(242, 246, 253, .86));
+  --bsk-edge: rgba(255, 255, 255, .82);
+  --bsk-rim:
+    inset 0 1px 0 rgba(255, 255, 255, 1),
+    inset 0 -8px 14px rgba(140, 160, 200, .07);
+  --bsk-drop: 0 10px 24px -18px rgba(22, 40, 84, .48), 0 1px 3px rgba(22, 40, 84, .06);
+  --bsk-drop-hover: 0 16px 30px -20px rgba(22, 40, 84, .55), 0 2px 6px rgba(22, 40, 84, .08);
+  --bsk-drop-panel: 0 30px 64px -32px rgba(18, 34, 72, .52), 0 6px 16px rgba(18, 34, 72, .10);
+  --bsk-primary: linear-gradient(180deg, #7398f2, #4f74d8);
+  --bsk-danger: linear-gradient(180deg, #f78084, #dc4a4a);
+  --bsk-track: rgba(120, 132, 156, .22);
+  --bsk-fill: #4b8bff;
+  --bsk-solid: rgba(252, 253, 255, .98);
+  --bsk-surface:
+    linear-gradient(180deg, rgba(250, 252, 255, .90) 0%, rgba(244, 247, 253, .84) 100%);
+}
+
+/* 所有控件规则只作用于 .bubble-skin 子树。公共博客没有该类，保持原样。 */
+@scope (.bubble-skin) {
+:where(button:not(.soap-bubble-button):not(.soap-bubble-icon-button):not(.soap-bubble-toggle):not(.sb-item):not(.nav-item):not(.trace-head)) {
+  color: inherit;
+  background: var(--bsk-face) !important;
+  border: 1px solid var(--bsk-edge) !important;
+  box-shadow: var(--bsk-rim), var(--bsk-drop) !important;
+  -webkit-backdrop-filter: blur(14px) saturate(1.5) !important;
+  backdrop-filter: blur(14px) saturate(1.5) !important;
+  transition: background .18s, box-shadow .2s, border-color .18s !important;
+}
+
+:where(button:hover:not(:disabled):not(.soap-bubble-button):not(.soap-bubble-icon-button):not(.soap-bubble-toggle)) {
+  box-shadow: var(--bsk-rim), var(--bsk-drop-hover) !important;
+  border-color: rgba(255, 255, 255, .26) !important;
+}
+:where(button:active:not(:disabled):not(.soap-bubble-button):not(.soap-bubble-icon-button)) {
+  box-shadow: var(--bsk-rim), 0 4px 10px -8px rgba(0, 0, 0, .8) !important;
+}
+:where(button:disabled) {
+  opacity: .55 !important;
+  filter: none !important;
+}
+:where(button:focus-visible) {
+  outline: 2px solid rgba(140, 180, 255, .75) !important;
+  outline-offset: 2px;
+}
+
+/* 主操作：蓝玻璃；危险操作：红玻璃 */
+.g-btn--primary,
+button.primary,
+button.is-primary,
+.send-btn:not(.stop) {
+  background: var(--bsk-primary) !important;
+  border-color: rgba(255, 255, 255, .34) !important;
+  color: #f7faff !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .38),
+    inset 0 -8px 16px rgba(12, 30, 80, .22),
+    0 14px 28px -16px rgba(52, 96, 200, .80) !important;
+}
+.danger,
+.g-btn.danger,
+button.danger {
+  background: var(--bsk-danger) !important;
+  border-color: rgba(255, 255, 255, .30) !important;
+  color: #fff !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .34),
+    inset 0 -8px 16px rgba(90, 16, 16, .20),
+    0 14px 28px -16px rgba(170, 40, 40, .70) !important;
+}
+
+/* 图标按钮统一圆形 */
+.top-icon,
+.as-icon,
+.dock-btn,
+.sb-tool,
+.icon-btn,
+.mp-btn,
+.np-step,
+.wr-nav-btn,
+.wr-close,
+.sb-toggle {
+  border-radius: 50% !important;
+}
+
+/* 激活胶囊：蓝玻璃 + 浅色文字 */
+.chip.is-active,
+.g-btn.is-active,
+button.is-active,
+.g-btn[aria-current="page"] {
+  color: var(--pill-on-ink) !important;
+  background: var(--pill-on-bg) !important;
+  border-color: rgba(255, 255, 255, .20) !important;
+  box-shadow: var(--pill-on-shadow) !important;
+}
+.dock-btn.on,
+.top-icon.on,
+.sb-tool.on {
+  background: var(--bsk-primary) !important;
+  color: #f7faff !important;
+  border-color: rgba(255, 255, 255, .34) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .38),
+    0 12px 24px -14px rgba(52, 96, 200, .80) !important;
+}
+
+/* ---------------------------------------------------------------- search */
+
+.ts-field {
+  background: var(--bsk-face) !important;
+  border: 1px solid var(--bsk-edge) !important;
+  box-shadow: var(--bsk-rim), var(--bsk-drop) !important;
+  -webkit-backdrop-filter: blur(14px) saturate(1.5) !important;
+  backdrop-filter: blur(14px) saturate(1.5) !important;
+}
+.ts-field .ts-input,
+.ts-field input {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  color: inherit !important;
+}
+.ts-field input::placeholder {
+  color: currentColor !important;
+  opacity: .42;
+}
+
+input[type="search"]:not(.soap-bubble-search-input):not(.ts-input) {
+  background: var(--bsk-face) !important;
+  border: 1px solid var(--bsk-edge) !important;
+  border-radius: 999px !important;
+  padding: 9px 16px !important;
+  box-shadow: var(--bsk-rim), var(--bsk-drop) !important;
+  color: var(--ink, inherit) !important;
+  -webkit-backdrop-filter: blur(14px) saturate(1.5) !important;
+  backdrop-filter: blur(14px) saturate(1.5) !important;
+}
+input[type="search"]:not(.soap-bubble-search-input)::placeholder {
+  color: currentColor !important;
+  opacity: .40;
+}
+
+/* ---------------------------------------------------------------- page surface
+   只给一层极淡的暗底把内容从场景里托起来；不做白色底板。 */
+.space-page,
+.admin-content,
+.ai-page {
+  background: var(--bsk-surface) !important;
+  border: 1px solid rgba(255, 255, 255, .55) !important;
+  border-radius: 26px !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .96),
+    0 34px 76px -40px rgba(2, 6, 16, .80) !important;
+  -webkit-backdrop-filter: blur(18px) saturate(1.3) !important;
+  backdrop-filter: blur(18px) saturate(1.3) !important;
+}
+/* 内容不满一屏时也别把底板截在半空——半截白板是上一版最扎眼的地方 */
+.space-page {
+  min-height: calc(100vh - 178px);
+}/* ---------------------------------------------------------------- menus */
+
+.search-pop,
+.dock-panel,
+.pl-dialog .card{
+  background: var(--bsk-panel-face) !important;
+  border: 1px solid var(--bsk-edge) !important;
+  border-radius: 22px !important;
+  box-shadow: var(--bsk-rim), var(--bsk-drop-panel) !important;
+  -webkit-backdrop-filter: blur(26px) saturate(1.6) !important;
+  backdrop-filter: blur(26px) saturate(1.6) !important;
+  color: var(--ink, inherit);
+}
+.search-pop .pop-item {
+  border-radius: 999px;
+  transition: background .16s ease;
+}
+.search-pop .pop-item:hover {
+  background: rgba(255, 255, 255, .10);
+}
+
+/* ---------------------------------------------------------------- switch */
+
+.as-switch {
+  width: 52px !important;
+  height: 30px !important;
+  border-radius: 999px !important;
+  background: rgba(255, 255, 255, .14) !important;
+  border: 1px solid rgba(255, 255, 255, .16) !important;
+  box-shadow: inset 0 2px 4px rgba(0, 0, 0, .30) !important;
+}
+.as-switch.on {
+  background: linear-gradient(180deg, #3fce68, #22a34a) !important;
+  border-color: rgba(255, 255, 255, .22) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .35),
+    0 6px 16px -8px rgba(34, 163, 74, .70) !important;
+}
+.as-knob {
+  top: 3px !important;
+  left: 3px !important;
+  width: 22px !important;
+  height: 22px !important;
+  border-radius: 50% !important;
+  background: linear-gradient(180deg, #ffffff, #e6ecf8) !important;
+  box-shadow:
+    0 2px 6px rgba(0, 0, 0, .45),
+    inset 0 1px 1px #fff,
+    inset 0 0 0 1px rgba(255, 255, 255, .70) !important;
+  transition: transform .22s cubic-bezier(.2, .9, .3, 1.15) !important;
+}
+.as-switch.on .as-knob {
+  transform: translateX(22px) !important;
+}
+
+/* ---------------------------------------------------------------- slider */
+
+input[type="range"]:not(.soap-bubble-slider-input) {
+  -webkit-appearance: none !important;
+  appearance: none !important;
+  height: 6px !important;
+  border-radius: 999px !important;
+  background: var(--bsk-track) !important;
+  outline: none !important;
+  cursor: pointer;
+}
+input[type="range"]:not(.soap-bubble-slider-input)::-webkit-slider-thumb {
+  -webkit-appearance: none !important;
+  appearance: none !important;
+  width: 18px !important;
+  height: 18px !important;
+  margin-top: -6px !important;
+  border-radius: 50% !important;
+  background: linear-gradient(180deg, #ffffff, #dfe7f6) !important;
+  box-shadow:
+    0 2px 8px rgba(0, 0, 0, .50),
+    inset 0 1px 1px #fff !important;
+  opacity: 1 !important;
+}
+input[type="range"]:not(.soap-bubble-slider-input)::-moz-range-thumb {
+  width: 18px !important;
+  height: 18px !important;
+  border: 0 !important;
+  border-radius: 50% !important;
+  background: linear-gradient(180deg, #ffffff, #dfe7f6) !important;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .50) !important;
+}
+
+/* 已有 --p 百分比的进度条：蓝色填充 + 玻璃拇指 */
+.mp-edge,
+.np-range {
+  background: linear-gradient(to right, var(--bsk-fill) var(--p, 0%),
+                              var(--bsk-track) var(--p, 0%)) !important;
+}
+.mp-edge::-webkit-slider-runnable-track,
+.np-range::-webkit-slider-runnable-track {
+  height: 6px !important;
+  border-radius: 999px !important;
+  background: linear-gradient(to right, var(--bsk-fill) var(--p, 0%),
+                              var(--bsk-track) var(--p, 0%)) !important;
+}
+.mp-edge::-webkit-slider-thumb,
+.np-range::-webkit-slider-thumb {
+  width: 18px !important;
+  height: 18px !important;
+  margin-top: -6px !important;
+  opacity: 1 !important;
+}
+.mp-edge::-moz-range-progress,
+.np-range::-moz-range-progress {
+  background: var(--bsk-fill) !important;
+  height: 6px !important;
+  border-radius: 999px !important;
+}
+.mp-edge::-moz-range-track,
+.np-range::-moz-range-track {
+  background: var(--bsk-track) !important;
+  height: 6px !important;
+  border-radius: 999px !important;
+}
+.mp-edge::-moz-range-thumb,
+.np-range::-moz-range-thumb {
+  opacity: 1 !important;
+}
+
+/* ---------------------------------------------------------------- fallback */
+
+@media (prefers-reduced-motion: reduce) {
+  button,
+  input[type="range"] {
+    transition: none !important;
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  button:not(.soap-bubble-button):not(.soap-bubble-icon-button):not(.soap-bubble-toggle),
+  .ts-field,
+  input[type="search"]:not(.soap-bubble-search-input),
+  .search-pop,
+  .dock-panel {
+    background: var(--bsk-solid) !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+}
+
+} /* end @scope (.bubble-skin) */

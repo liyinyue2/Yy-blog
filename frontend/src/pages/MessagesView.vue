@@ -98,7 +98,7 @@ onMounted(load)
 .msg-head time { font-size: 12px; color: var(--ink-3); }
 .msg-reply {
   margin-top: 16px; padding: 12px 16px; border-radius: var(--r-s);
-  background: rgba(10,132,255,.06); border-left: 3px solid var(--accent);
+  background: rgba(106,140,224,.06); border-left: 3px solid var(--accent);
   font-size: 13.5px; line-height: 1.7; color: var(--ink-2);
 }
 .msg-reply b { display: block; font-size: 12px; color: var(--accent); margin-bottom: 4px; }

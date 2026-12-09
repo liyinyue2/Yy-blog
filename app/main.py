@@ -12,6 +12,7 @@ from app.core.config import settings
 from app.core.database import db
 from app.modules.ai.config_router import router as ai_config_router
 from app.modules.ai.router import router as ai_router
+from app.modules.assistant.router import router as assistant_router
 from app.modules.audit.router import router as audit_router
 from app.modules.auth.router import router as auth_router
 from app.modules.blog.router import router as blog_router
@@ -130,6 +131,7 @@ async def validation_handler(request: Request, exc: RequestValidationError):
 app.include_router(auth_router)
 app.include_router(ai_router)
 app.include_router(ai_config_router)
+app.include_router(assistant_router)
 app.include_router(audit_router)
 app.include_router(blog_router)
 app.include_router(tags_router)

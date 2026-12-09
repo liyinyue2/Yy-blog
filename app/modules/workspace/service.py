@@ -5,10 +5,13 @@ Agent 工具层通过本模块读写，避免在工具里复制一份 SQL（单�
 写函数显式接收 user / ip：审计需要，但它们与 HTTP 无关，工具可直接调用。
 """
 from datetime import datetime
+import logging
 
 from app.core.audit import audit_log
 from app.core.database import db
 from app.core.sanitize import sanitize_html
+
+logger = logging.getLogger(__name__)
 
 
 def paginate(limit: int, offset: int) -> tuple[int, int]:
@@ -177,7 +180,38 @@ def update_todo(tid: int, content: str, done: bool, due: str, priority: int,
     if cur.rowcount == 0:
         return False
     audit_log("todo-update", f"id={tid} via={source}", ip, user=(user or {}).get("username", "-"))
+
+    # P3.0：完成一项"重要任务"时顺手播报一句（HTTP 与 Agent 工具共用本函数，
+    # 所以这是唯一入口）。**播报失败绝不能影响待办写入** —— 整个 emit 包在
+    # try/except 里，失败只记日志。
+    if new_done == 1 and not old["done"] and int(priority or 0) >= 1:
+        _announce_task_done(tid, content, int(priority or 0), user)
     return True
+
+
+def _announce_task_done(tid: int, content: str, priority: int, user: dict | None) -> None:
+    """完成重要任务 → 一条 `task_done` 事件（scope=todo:{id}，窗口按事件恒键）。
+
+    同一待办反复勾选/取消/再勾选只会有 1 条：窗口里带的是待办 id，
+    不是时间戳。要让它再播一次，得换一个待办。
+    """
+    uid = int((user or {}).get("id") or 0)
+    if uid <= 0:
+        return
+    try:
+        from app.modules.assistant import events as assistant_events
+
+        today = datetime.now().strftime("%Y-%m-%d")
+        done_today = db.conn().execute(
+            "SELECT COUNT(*) AS n FROM workspace.todos"
+            " WHERE done = 1 AND substr(completed_at, 1, 10) = ?", (today,)).fetchone()["n"]
+        assistant_events.emit(
+            uid, "task_done", scope=f"todo:{tid}", window=f"event:{tid}",
+            payload={"todo_id": int(tid), "content": content, "priority": int(priority),
+                     "done_today": int(done_today)},
+            source_type="todo", source_ref=str(tid))
+    except Exception:                                  # noqa: BLE001
+        logger.warning("assistant: task_done 播报失败 todo_id=%s", tid, exc_info=True)
 
 
 def get_todo(tid: int) -> dict | None:

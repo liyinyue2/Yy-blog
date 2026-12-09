@@ -46,10 +46,6 @@ class ProbeResult:
                 "latency_ms": self.latency_ms, "detail": self.detail}
 
 
-def _host(cfg: EffectiveConfig) -> str:
-    return cfg.base_url.split("//")[-1].split("/")[0] if cfg.base_url else "(未配置)"
-
-
 def _open(req: urllib.request.Request, timeout: int) -> bytes:
     """发请求并限制读取大小。"""
     with urllib.request.urlopen(req, timeout=timeout) as resp:

@@ -65,7 +65,7 @@ python -m venv .venv && . .venv/bin/activate      # Windows: .venv\Scripts\activ
 pip install -r requirements.txt
 cp .env.example .env                               # 填 JWT_SECRET / ADMIN_PASSWORD
 python -m app.scripts.init_admin                   # 首次建管理员（不建号则登录全 401）
-uvicorn app.main:app --host 127.0.0.1 --port 3002
+uvicorn app.main:app --host 0.0.0.0 --port 3002   # 默认监听全部网卡，局域网可访问；仅本机用 --host 127.0.0.1
 
 # 2. 前端（两种方式任选）
 cd frontend

@@ -3,7 +3,9 @@ import html as html_mod
 from html.parser import HTMLParser
 
 ALLOWED_TAGS = {"p", "br", "hr", "strong", "em", "b", "i", "u", "s", "h2", "h3", "h4",
-                "ul", "ol", "li", "a", "blockquote", "code", "pre"}
+                "ul", "ol", "li", "a", "blockquote", "code", "pre",
+                # Word/PDF 导入的表格结构（无属性放行，内容仍走 handle_data 转义）
+                "table", "thead", "tbody", "tr", "th", "td"}
 VOID_TAGS = {"br", "hr"}
 ALLOWED_ATTRS = {"a": {"href"}}
 

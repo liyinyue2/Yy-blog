@@ -6,27 +6,62 @@
 
 前置：被测实例必须设置 AI_CONFIG_ENCRYPTION_KEY（≥16 字符），否则保存密钥会被拒绝（这是预期行为）。
 
-用法：python tests/test_ai_config_api.py http://127.0.0.1:3003
+两道闸门（2026-12 事故后加）：
+1. 目标端口解析为 3002 → 直接拒绝（退出码 2）：3002 是主预览实例，本测试会清空它的 AI 配置。
+2. 写入用例（PUT /config、POST /config/reset、建会话/聊天、以及依赖"已保存配置"的测试）
+   默认**不执行**；只有显式设置 ALLOW_DESTRUCTIVE=1 才会跑。默认只跑只读校验。
+
+用法：
+    python tests/test_ai_config_api.py http://127.0.0.1:3003            # 只读校验
+    ALLOW_DESTRUCTIVE=1 python tests/test_ai_config_api.py http://127.0.0.1:3003
 """
 import json
+import os
 import sys
 import threading
 import urllib.error
+import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 BASE = (sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:3003").rstrip("/")
 
-# 本套测试会 PUT 配置并调用 /config/reset，**会清空目标实例的 AI 配置**。
+# 本套测试的写入部分会 PUT 配置并调用 /config/reset，**会清空目标实例的 AI 配置**。
 # 3002 是主预览实例、连真实数据库，对着它跑一次就会把用户的模型配置清掉
-# （2026-12-01 已实际发生过一次）。这里直接拒绝，避免再次误伤。
-if ":3002" in BASE:
+# （2026-12 已实际发生过两次：清 ai_* 配置、清全部 ai_* 行）。
+# 判定用 urlsplit().port 而不是 ":3002" in BASE 的字符串包含：
+# 字符串包含会漏判（地址里带 :3002 但在路径/账号里）也会误判（:30020 之类）。
+ALLOW_DESTRUCTIVE = os.environ.get("ALLOW_DESTRUCTIVE", "").strip() == "1"
+
+
+def _target_port(url: str):
+    """解析目标端口；返回 None 表示无法判定（调用处一律拒绝）。"""
+    try:
+        parts = urllib.parse.urlsplit(url if "//" in url else "//" + url)
+    except ValueError:
+        return None
+    try:
+        if parts.port is not None:
+            return parts.port
+    except ValueError:          # 端口不是数字
+        return None
+    return {"https": 443, "http": 80}.get(parts.scheme)
+
+
+_TARGET_PORT = _target_port(BASE)
+if _TARGET_PORT is None:
+    print(f"拒绝执行：无法从 {BASE!r} 解析出目标端口。")
+    print("请传入完整地址，例如 http://127.0.0.1:3003")
+    sys.exit(2)
+if _TARGET_PORT == 3002:
     print("拒绝执行：3002 是主预览实例，本测试会清空它的 AI 配置。")
     print("请用隔离实例：DATABASE_DIR=C:/tmp/xxx uvicorn ... --port 3003")
     sys.exit(2)
+
 SECRET = "sk-live-SHOULD-NOT-LEAK-9988"
 passed = 0
 failed = 0
+skipped = 0
 
 
 # ---------- 内置桩：一个最小的 OpenAI 兼容服务 ----------
@@ -101,6 +136,21 @@ def check(name, cond, detail=""):
         print(f"  FAIL  {name}  {detail}")
 
 
+def skip(name, reason="需写入目标实例配置，未设置 ALLOW_DESTRUCTIVE=1"):
+    """写入类用例被闸门挡下时记账：跳过数必须显式打印，不能静默减少。"""
+    global skipped
+    skipped += 1
+    print(f"  SKIP  {name}（{reason}）")
+
+
+def print_report():
+    if skipped:
+        print(f"\n结果：{passed} 通过 / {failed} 失败 / {skipped} 跳过"
+              f"（跳过的是写入用例，需 ALLOW_DESTRUCTIVE=1；已执行 {passed + failed} 项）")
+    else:
+        print(f"\n结果：{passed} 通过 / {failed} 失败")
+
+
 def call(path, method="GET", token=None, body=None):
     req = urllib.request.Request(BASE + path, method=method)
     if token:
@@ -139,7 +189,10 @@ def stream_chat(token, cid, text):
 
 def main():
     srv, stub = start_stub()
+    mode = ("写入模式 ALLOW_DESTRUCTIVE=1，会改动目标实例配置"
+            if ALLOW_DESTRUCTIVE else "只读模式（写入用例跳过）")
     print(f"AI 配置 API 测试 → {BASE}（桩服务 {stub}）")
+    print(f"  模式：{mode}")
     try:
         st, _ = call("/api/space/ai/config")
         check("① 未登录访问配置 401", st == 401, f"实际 {st}")
@@ -153,6 +206,34 @@ def main():
         st, cfg = call("/api/space/ai/config", token=token)
         check("② 读取配置成功", st == 200 and "has_key" in cfg, str(cfg)[:120])
         check("③ 配置视图不含密钥字段", "api_key" not in json.dumps(cfg), "")
+
+        # ---------- 只读校验：不改变目标实例的任何数据 ----------
+        # ⑬⑭⑮ 显式带 base_url/model 调 /test/*、/models，服务端 config_router 只在
+        # "未指定 base_url/model"（即用已保存配置）时才 record_test() 落库，
+        # 所以这三项不会写入 settings，可以放心放在只读段。
+        st, r = call("/api/space/ai/test/connection", "POST", token,
+                     {"base_url": "http://127.0.0.1:9/v1", "model": "m"})
+        check("⑬ 不可达归类 network", r["kind"] == "network", str(r)[:120])
+        st, r = call("/api/space/ai/test/connection", "POST", token,
+                     {"base_url": stub.replace("/v1", "/wrong"), "model": "m"})
+        check("⑭ 路径错误给出 404 提示", r["kind"] in ("model", "upstream"), str(r)[:140])
+
+        st, r = call("/api/space/ai/models", "POST", token, {"base_url": stub, "model": "m"})
+        check("⑮ 模型列表返回 2 个", r["ok"] is True and len(r["models"]) == 2, str(r)[:120])
+
+        # ---------- 写入用例：默认不执行，必须显式 ALLOW_DESTRUCTIVE=1 ----------
+        if not ALLOW_DESTRUCTIVE:
+            for name in ("④ 非 http(s) 地址被拒 400", "⑤ 含凭据的地址被拒 400",
+                         "⑥ 保存配置成功（密钥加密）", "⑦ 保存响应不含明文密钥",
+                         "⑧ 再次读取不回传密钥", "⑨ 生效来源切换为后台配置",
+                         "⑩ 连接测试通过并返回模型列表", "⑪ 对话测试通过",
+                         "⑫ Function Calling 测试通过（校验名称与参数）",
+                         "⑯ 空密钥不清除已有密钥", "⑰ 显式清除密钥生效",
+                         "⑱ 配置驱动完整闭环：工具调用→结果→文本",
+                         "⑲ 工具结果包含真实业务数据", "⑳ 恢复环境变量成功"):
+                skip(name)
+            print_report()
+            return 0 if failed == 0 else 1
 
         st, _ = call("/api/space/ai/config", "PUT", token, {
             "service_type": "openai", "base_url": "ftp://x/v1", "model": "m"})
@@ -184,16 +265,6 @@ def main():
                   r["ok"] is True and r["detail"].get("tool") == "probe_echo"
                   and r["detail"].get("arguments") == {"text": "hi"}, str(r)[:160])
 
-        st, r = call("/api/space/ai/test/connection", "POST", token,
-                     {"base_url": "http://127.0.0.1:9/v1", "model": "m"})
-        check("⑬ 不可达归类 network", r["kind"] == "network", str(r)[:120])
-        st, r = call("/api/space/ai/test/connection", "POST", token,
-                     {"base_url": stub.replace("/v1", "/wrong"), "model": "m"})
-        check("⑭ 路径错误给出 404 提示", r["kind"] in ("model", "upstream"), str(r)[:140])
-
-        st, r = call("/api/space/ai/models", "POST", token, {"base_url": stub, "model": "m"})
-        check("⑮ 模型列表返回 2 个", r["ok"] is True and len(r["models"]) == 2, str(r)[:120])
-
         if not master_missing:
             st, saved = call("/api/space/ai/config", "PUT", token, {
                 "service_type": "openai", "base_url": stub, "model": "stub-model-a",
@@ -223,7 +294,7 @@ def main():
     finally:
         srv.shutdown()
 
-    print(f"\n结果：{passed} 通过 / {failed} 失败")
+    print_report()
     return 0 if failed == 0 else 1
 
 

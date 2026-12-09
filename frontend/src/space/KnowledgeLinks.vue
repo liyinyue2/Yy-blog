@@ -16,6 +16,8 @@
  */
 import { computed, onMounted, ref } from 'vue'
 import { api, asList, errOf } from '../api/client'
+import GlassButton from '../components/vue-bits/GlassButton.vue'
+import GlassIconButton from '../components/glass/GlassIconButton.vue'
 
 const props = defineProps({
   scope: { type: String, default: '' },        // '' | 'todo' | 'project'
@@ -206,10 +208,12 @@ onMounted(async () => {
         <h3>知识关联</h3>
         <p class="kl-sub">关键词 + 标签共现 + 同项目共现（无向量检索）</p>
       </div>
-      <button type="button" class="kl-icon" title="关闭" @click="emit('close')">×</button>
+      <GlassIconButton class="kl-close" :size="24" :radius="6" title="关闭"
+                       aria-label="关闭" @click="emit('close')">×</GlassIconButton>
     </header>
 
     <template v-if="!embedded">
+    <!-- 分段 tab：.on 选中态与胶囊配方由 .kl-tabs 承担，不迁 GlassButton -->
     <div class="kl-tabs">
       <button type="button" :class="{ on: tab === 'topic' }" @click="switchTab('topic')">按主题</button>
       <button type="button" :class="{ on: tab === 'project' }" @click="switchTab('project')">按项目</button>
@@ -220,13 +224,15 @@ onMounted(async () => {
       <template v-if="tab === 'topic'">
         <input v-model="q" type="search" placeholder="搜索关键词，如「番茄钟」「索引」"
                @keydown.enter="search" />
-        <button type="button" class="kl-btn" :disabled="!q.trim() || loading" @click="search">搜索</button>
+        <GlassButton class="kl-g" :width="52" :height="30" :radius="9"
+                     :disabled="!q.trim() || loading" @click="search">搜索</GlassButton>
       </template>
       <template v-else>
         <select v-model.number="projectId" @change="search">
           <option v-for="p in projects" :key="p.id" :value="p.id">{{ p.name }}</option>
         </select>
-        <button type="button" class="kl-btn" :disabled="loading" @click="search">推荐</button>
+        <GlassButton class="kl-g" :width="52" :height="30" :radius="9"
+                     :disabled="loading" @click="search">推荐</GlassButton>
       </template>
     </div>
     </template>
@@ -276,6 +282,7 @@ onMounted(async () => {
         </p>
         <ul class="kl-list">
           <li v-for="it in items" :key="it.id">
+            <!-- 列表行本体（整行卡片点击）：不迁 GlassButton -->
             <button type="button" class="kl-item" @click="openNote(it)">
               <span class="kl-title">{{ it.title }}</span>
               <span class="kl-excerpt">{{ it.excerpt }}</span>
@@ -286,16 +293,17 @@ onMounted(async () => {
               </span>
             </button>
             <div v-if="embedded && scope && scopeId" class="kl-decide">
-              <button type="button" class="kl-btn" :disabled="deciding === it.id"
-                      @click="decide(it, 'confirm')">确认</button>
-              <button type="button" class="kl-btn" :disabled="deciding === it.id"
-                      @click="decide(it, 'ignore')">忽略</button>
+              <GlassButton class="kl-g" plain :width="52" :height="26" :radius="8"
+                           :disabled="deciding === it.id" @click="decide(it, 'confirm')">确认</GlassButton>
+              <GlassButton class="kl-g" plain :width="52" :height="26" :radius="8"
+                           :disabled="deciding === it.id" @click="decide(it, 'ignore')">忽略</GlassButton>
             </div>
           </li>
         </ul>
       </template>
 
       <template v-else>
+        <!-- 文字链式返回钮（无边框 accent 色）：不迁 -->
         <button type="button" class="kl-back" @click="activeNote = null; links = []">‹ 返回结果</button>
         <p class="kl-scope">{{ activeNote.title }}</p>
         <p class="kl-hint">
@@ -303,9 +311,10 @@ onMounted(async () => {
           人工建立的关联不会被清除。
         </p>
         <div class="kl-ops">
-          <button type="button" class="kl-btn" :disabled="syncing" @click="resync">
+          <GlassButton class="kl-g" plain :width="88" :height="30" :radius="9"
+                       :disabled="syncing" @click="resync">
             {{ syncing ? '分析中…' : '重新分析' }}
-          </button>
+          </GlassButton>
         </div>
         <p v-if="!links.length" class="kl-hint">这篇笔记暂时没有关联实体。</p>
         <ul class="kl-links">
@@ -318,11 +327,14 @@ onMounted(async () => {
             <span class="kl-weight">{{ l.weight }}</span>
             <span class="kl-src">{{ l.source }}</span>
             <template v-if="l.origin === 'manual'">
-              <button type="button" class="kl-del" title="解除人工关联" @click="unlink(l)">解除</button>
+              <GlassButton class="kl-g" plain :width="52" :height="26" :radius="8"
+                           title="解除人工关联" @click="unlink(l)">解除</GlassButton>
             </template>
             <template v-else>
-              <button type="button" class="kl-del" title="确认这条关联" @click="decideLink(l, 'confirm')">确认</button>
-              <button type="button" class="kl-del" title="忽略后重算不再推荐" @click="decideLink(l, 'ignore')">忽略</button>
+              <GlassButton class="kl-g" plain :width="52" :height="26" :radius="8"
+                           title="确认这条关联" @click="decideLink(l, 'confirm')">确认</GlassButton>
+              <GlassButton class="kl-g" plain :width="52" :height="26" :radius="8"
+                           title="忽略后重算不再推荐" @click="decideLink(l, 'ignore')">忽略</GlassButton>
             </template>
           </li>
         </ul>
@@ -335,8 +347,10 @@ onMounted(async () => {
 .kl-panel {
   position: absolute; top: 0; right: 0; bottom: 0; width: 400px; max-width: 92%;
   display: flex; flex-direction: column;
-  background: var(--ai-card); border-left: 1px solid var(--ai-border);
-  box-shadow: -8px 0 24px rgba(16, 24, 40, .06); z-index: 30;
+  /* 盖在对话之上的抽屉：更实一档的玻璃 + 一条 hairline 分界 */
+  background: var(--glass-bg-strong); border-left: 1px solid var(--hairline);
+  -webkit-backdrop-filter: var(--glass-blur-thin); backdrop-filter: var(--glass-blur-thin);
+  box-shadow: var(--gbtn-shadow); z-index: 30;
 }
 .kl-head {
   display: flex; align-items: flex-start; justify-content: space-between;
@@ -344,29 +358,22 @@ onMounted(async () => {
 }
 .kl-head h3 { margin: 0; font-size: 13.5px; font-weight: 600; }
 .kl-sub { margin: 4px 0 0; font-size: 10.5px; color: var(--ai-muted); }
-.kl-icon {
-  width: 24px; height: 24px; border: 1px solid transparent; border-radius: var(--ai-r-sm);
-  background: none; color: var(--ai-muted); font-size: 16px; line-height: 1; cursor: pointer;
-}
-.kl-icon:hover { background: var(--ai-bg); border-color: var(--ai-border); }
+/* vue-bits 迁移（2026-12-08）：关闭钮改 GlassIconButton；字形颜色走 --gl-ink */
+.kl-close { --gl-ink: var(--ai-muted); font-size: 15px; line-height: 1; }
+.kl-close:hover { --gl-ink: var(--ai-accent); }
 .kl-tabs { display: flex; gap: 6px; padding: 10px 16px 0; }
 .kl-tabs button {
-  padding: 5px 12px; border: 1px solid var(--ai-border); border-radius: 999px;
-  background: #fff; color: var(--ai-muted); font-size: 11.5px; cursor: pointer;
+  padding: 5px 12px; border: 1px solid var(--hairline); border-radius: 999px;
+  background: var(--gbtn-bg); color: var(--ai-muted); font-size: 11.5px; cursor: pointer;
 }
 .kl-tabs button.on { border-color: var(--ai-accent); color: var(--ai-accent); background: var(--ai-accent-soft); }
 .kl-search { display: flex; gap: 8px; padding: 10px 16px; }
 .kl-search input, .kl-search select {
-  flex: 1; min-width: 0; padding: 6px 10px; border: 1px solid var(--ai-border);
-  border-radius: var(--ai-r-sm); background: #fff; font-size: 12px; color: var(--ai-text); outline: none;
+  flex: 1; min-width: 0; padding: 6px 10px; border: 1px solid var(--hairline);
+  border-radius: var(--ai-r-sm); background: var(--gbtn-bg-on); font-size: 12px; color: var(--ai-text); outline: none;
 }
 .kl-search input:focus, .kl-search select:focus { border-color: var(--ai-accent); }
-.kl-btn {
-  flex: none; padding: 6px 12px; border: 1px solid var(--ai-border); border-radius: var(--ai-r-sm);
-  background: #fff; color: var(--ai-text); font-size: 12px; cursor: pointer;
-}
-.kl-btn:hover { border-color: var(--ai-accent); color: var(--ai-accent); }
-.kl-btn:disabled { opacity: .5; cursor: not-allowed; }
+/* vue-bits 迁移（2026-12-08）：.kl-btn 配方作废，玻璃外观与禁用透明度（.gs-btn:disabled）由 GlassButton 承担 */
 .kl-body { flex: 1; min-height: 0; overflow-y: auto; padding: 0 16px 20px; }
 .kl-scope { margin: 4px 0 8px; font-size: 11px; color: var(--ai-muted); }
 .kl-terms { display: block; margin-top: 2px; }
@@ -374,10 +381,11 @@ onMounted(async () => {
 .kl-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 7px; }
 .kl-item {
   width: 100%; display: flex; flex-direction: column; gap: 3px; padding: 9px 11px;
-  border: 1px solid var(--ai-border); border-radius: var(--ai-r-sm);
-  background: #FAFBFC; text-align: left; cursor: pointer;
+  border: 1px solid var(--hairline); border-radius: var(--ai-r-sm);
+  background: color-mix(in srgb, var(--ink) 4%, transparent); text-align: left; cursor: pointer;
+  transition: background .15s;
 }
-.kl-item:hover { border-color: var(--ai-accent); background: #fff; }
+.kl-item:hover { border-color: var(--ai-accent); background: var(--gbtn-bg-hover); }
 .kl-title { font-size: 12.5px; font-weight: 600; color: var(--ai-text); }
 .kl-excerpt { font-size: 11px; color: var(--ai-muted); line-height: 1.6; }
 .kl-meta { display: flex; align-items: center; gap: 6px; }
@@ -387,11 +395,11 @@ onMounted(async () => {
 }
 .kl-reason { font-size: 10.5px; color: var(--ai-muted); }
 .kl-src {
-  flex: none; padding: 0 5px; border-radius: 999px; background: var(--ai-bg);
+  flex: none; padding: 0 5px; border-radius: 999px;
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
   color: var(--ai-muted); font-size: 10px;
 }
 .kl-decide { display: flex; gap: 6px; margin-top: 6px; }
-.kl-decide .kl-btn { padding: 3px 10px; font-size: 11px; }
 .kl-link-title em { display: block; margin-top: 2px; font-style: normal; }
 .kl-back {
   margin: 6px 0 4px; padding: 3px 8px; border: 0; border-radius: var(--ai-r-sm);
@@ -401,31 +409,31 @@ onMounted(async () => {
 .kl-links { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .kl-links li {
   display: flex; align-items: center; gap: 7px; padding: 7px 10px;
-  border: 1px solid var(--ai-border); border-radius: var(--ai-r-sm); background: #FAFBFC;
+  border: 1px solid var(--hairline); border-radius: var(--ai-r-sm);
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
   font-size: 11.5px;
 }
 .kl-type {
-  flex: none; padding: 1px 6px; border-radius: 999px; background: var(--ai-bg);
+  flex: none; padding: 1px 6px; border-radius: 999px;
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
   color: var(--ai-muted); font-size: 10px;
 }
 .kl-link-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ai-text); }
 .kl-auto { flex: none; font-size: 10px; color: var(--ai-muted); }
-.kl-del {
-  flex: none; padding: 2px 8px; border: 1px solid var(--ai-border); border-radius: 999px;
-  background: #fff; color: var(--ai-muted); font-size: 10.5px; cursor: pointer;
-}
-.kl-del:hover { border-color: var(--ai-danger); color: var(--ai-danger); }
+/* vue-bits 迁移（2026-12-08）：.kl-del 配方作废（行内微钮改 GlassButton plain 52×26） */
 .kl-graph-wrap { padding: 4px 0 8px; }
 .kl-graph { width: 100%; height: auto; display: block; overflow: visible; }
 .kl-edge { stroke: var(--ai-accent); stroke-opacity: .38; }
 .kl-edge.manual { stroke: var(--ai-warn); stroke-opacity: .75; stroke-dasharray: 3 3; }
 .kl-node.note { fill: var(--ai-accent-soft); stroke: var(--ai-accent); stroke-width: .6; }
-.kl-node.other { fill: #FAFBFC; stroke: var(--ai-border); stroke-width: .8; }
+.kl-node.other { fill: color-mix(in srgb, var(--ink) 6%, transparent); stroke: var(--ai-border); stroke-width: .8; }
 .kl-gtext { font-size: 10px; fill: var(--ai-text); }
 .kl-gtext.dim { fill: var(--ai-muted); }
 .kl-error {
-  padding: 8px 10px; margin: 8px 0; border: 1px solid #F1C7C8; border-radius: var(--ai-r-sm);
-  background: #FFF7F7; color: var(--ai-danger); font-size: 11.5px;
+  padding: 8px 10px; margin: 8px 0; border-radius: var(--ai-r-sm);
+  border: 1px solid color-mix(in srgb, var(--ai-danger) 35%, var(--hairline));
+  background: color-mix(in srgb, var(--ai-danger) 10%, transparent);
+  color: var(--ai-danger); font-size: 11.5px;
 }
 
 @media (max-width: 768px) {

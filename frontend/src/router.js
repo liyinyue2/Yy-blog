@@ -46,6 +46,7 @@ const routes = [
       { path: 'todos', name: 'space-todos', component: () => import('./space/SpaceTodos.vue') },
       { path: 'pomodoro', name: 'space-pomodoro', component: () => import('./space/SpacePomodoro.vue') },
       { path: 'bookmarks', name: 'space-bookmarks', component: () => import('./space/SpaceBookmarks.vue') },
+      { path: 'bubble', name: 'space-bubble', component: () => import('./space/SpaceBubble.vue') },
       { path: 'calendar', ...plan('日程', 'S3', ['待办的 due 日期字段'], ['日程表、重复规则与月视图']) },
 
       // AI 中心
@@ -97,7 +98,8 @@ router.beforeEach(to => {
 
 /* 记录最近访问（工作台「最近访问」组件读取） */
 const TITLES = {
-  dashboard: '工作台', alerts: '提醒', notes: '知识库', files: '云文件', todos: '待办事项', pomodoro: '番茄钟', system: '系统状态',
+  dashboard: '工作台', alerts: '提醒', notes: '知识库', files: '云文件', todos: '待办事项',
+  pomodoro: '番茄钟', bubble: 'Bubble UI', system: '系统状态',
   workspace: '网站概览', articles: '文章列表', categories: '分类管理', tags: '标签管理', messages: '留言管理',
   subscribers: '订阅者', music: '音乐管理', playlists: '歌单', projects: '项目', cloud: '云盘', settings: '站点设置',
   audit: '审计日志', admins: '管理员', write: '写文章',

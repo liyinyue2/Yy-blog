@@ -9,6 +9,7 @@ import { PROJECT_STATUS } from '../../constants'
 import DataState from '../../components/ui/DataState.vue'
 import PlanDetailDrawer from './PlanDetailDrawer.vue'
 import { confirmAsk } from '../../composables/useConfirm'
+import GlassButton from '../../components/vue-bits/GlassButton.vue'
 
 const rows = ref([])
 const state = ref('loading')
@@ -107,7 +108,7 @@ onMounted(load)
   <section class="panel">
     <header class="panel-head">
       <div><h2>项目</h2><p class="hint">{{ rows.length }} 个 · 公开项目会出现在博客「项目」页</p></div>
-      <button type="button" class="g-btn g-btn--primary" @click="startNew">新建项目</button>
+      <GlassButton class="proj-new" :width="88" :height="30" :radius="10" @click="startNew">新建项目</GlassButton>
     </header>
 
     <div class="toolbar"><input v-model="query" type="search" placeholder="搜索项目名称或简介…" /></div>
@@ -127,10 +128,10 @@ onMounted(load)
             <div class="bar" :style="{ width: p.progress + '%' }" :aria-label="'进度 ' + p.progress + '%'"></div>
           </div>
           <div class="row-ops">
-            <button v-if="planIds.has(p.id)" type="button" class="g-btn--sm" @click="openPlan(p)">计划</button>
-            <button type="button" class="g-btn--sm" @click="startEdit(p)">编辑</button>
-            <button type="button" class="g-btn--sm" @click="openLogs(p)">日志</button>
-            <button type="button" class="danger g-btn--sm" @click="remove(p)">删除</button>
+            <GlassButton v-if="planIds.has(p.id)" class="proj-plan" plain :width="52" :height="28" :radius="9" @click="openPlan(p)">计划</GlassButton>
+            <GlassButton class="proj-edit" plain :width="52" :height="28" :radius="9" @click="startEdit(p)">编辑</GlassButton>
+            <GlassButton class="proj-logs" plain :width="52" :height="28" :radius="9" @click="openLogs(p)">日志</GlassButton>
+            <GlassButton class="proj-del" plain :width="52" :height="28" :radius="9" @click="remove(p)">删除</GlassButton>
           </div>
         </li>
       </ul>
@@ -142,7 +143,7 @@ onMounted(load)
         <form class="drawer" @submit.prevent="save">
           <header class="drawer-head">
             <h3>{{ editing === 'new' ? '新建项目' : '编辑项目' }}</h3>
-            <button type="button" class="g-btn--sm" @click="close">收起</button>
+            <GlassButton class="proj-collapse" plain :width="52" :height="28" :radius="9" @click="close">收起</GlassButton>
           </header>
           <div class="field"><label for="p-name">名称</label><input id="p-name" v-model="form.name" maxlength="120" /></div>
           <div class="field-grid">
@@ -164,7 +165,7 @@ onMounted(load)
           </div>
           <div class="field grow"><label for="p-desc">详情（HTML）</label><textarea id="p-desc" v-model="form.description" class="body-area" rows="8"></textarea></div>
           <footer class="drawer-foot">
-            <button type="submit" class="g-btn g-btn--primary" :disabled="saving">{{ saving ? '保存中…' : '保存' }}</button>
+            <GlassButton type="submit" class="proj-save" plain :width="76" :height="30" :radius="10" :disabled="saving">{{ saving ? '保存中…' : '保存' }}</GlassButton>
             <button type="button" @click="close">取消</button>
           </footer>
         </form>
@@ -179,13 +180,13 @@ onMounted(load)
         <div class="drawer">
           <header class="drawer-head">
             <h3>开发日志 · {{ logsFor.name }}</h3>
-            <button type="button" class="g-btn--sm" @click="logsFor = null">收起</button>
+            <GlassButton class="proj-log-close" plain :width="52" :height="28" :radius="9" @click="logsFor = null">收起</GlassButton>
           </header>
           <form class="log-add" @submit.prevent="addLog">
             <input v-model="logForm.log_date" type="date" aria-label="日志日期" required />
             <input v-model="logForm.title" placeholder="标题（选填）" maxlength="200" />
             <input v-model="logForm.content" placeholder="这次做了什么" maxlength="20000" required />
-            <button type="submit" class="g-btn--sm g-btn--primary">添加</button>
+            <GlassButton type="submit" class="proj-log-add" plain :width="52" :height="28" :radius="9">添加</GlassButton>
           </form>
           <ul class="log-list">
             <li v-for="l in logs" :key="l.id">
@@ -193,7 +194,7 @@ onMounted(load)
                 <b>{{ l.title || '（无标题）' }}<em>{{ l.log_date }}</em></b>
                 <p>{{ l.content }}</p>
               </div>
-              <button type="button" class="danger g-btn--sm" @click="delLog(l)">删除</button>
+              <GlassButton class="proj-log-del" plain :width="52" :height="28" :radius="9" @click="delLog(l)">删除</GlassButton>
             </li>
             <li v-if="!logs.length" class="hint pad">还没有开发日志。</li>
           </ul>
@@ -202,3 +203,12 @@ onMounted(load)
     </transition>
   </section>
 </template>
+
+<style scoped>
+/* vue-bits GlassButton 迁移（2026-12-08）：玻璃外观由组件承担，scoped 补墨色 */
+.proj-new :deep(.gs-btn),
+.proj-save :deep(.gs-btn),
+.proj-log-add :deep(.gs-btn) { color: #dbe7ff; font-weight: 500; }
+.proj-del :deep(.gs-btn),
+.proj-log-del :deep(.gs-btn) { color: #fca5a5; }
+</style>

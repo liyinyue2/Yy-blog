@@ -1,13 +1,17 @@
 <script setup>
 /**
- * 周报复盘面板（P2.5）：数字全部来自后端现算/快照，前端只做展示。
+ * 周报复盘面板（P2.5 + P2.6 AI 分析）：数字全部来自后端现算/快照，前端只做展示。
  * - 周切换：上一周 / 下一周（不晚于本周）/ 回到本周
- * - 生成/重算：POST /weekly/generate（同周 UPSERT，不堆积多份）
+ * - 生成/重算：POST /weekly/generate（同周 UPSERT，不堆积多份；这也是唯一触发模型分析的入口）
  * - 历史快照：点击载入已生成的周
- * 模型不参与任何计数；解读走对话里的 get_weekly_report 工具。
+ *
+ * 数字与解读严格分离：统计卡片只读 `payload`，AI 分析只读 `payload.analysis.text`。
+ * 模型不可用时 `analysis_source = "rule"`，标签显示「规则建议（模型不可用）」，
+ * 正文是规则摘要，界面功能不降级。
  */
 import { computed, onMounted, ref } from 'vue'
 import { api, errOf } from '../api/client'
+import GlassButton from '../components/vue-bits/GlassButton.vue'
 
 const emit = defineEmits(['close'])
 
@@ -37,6 +41,19 @@ const plans = computed(() => payload.value?.plans || [])
 const advice = computed(() => payload.value?.advice || [])
 const maxDayMinutes = computed(() =>
   Math.max(1, ...(focus.value?.by_day || []).map(d => d.minutes || 0)))
+
+// AI 分析：文本只来自 payload.analysis，来源标签只认 analysis_source
+const analysis = computed(() => report.value?.analysis || null)
+const analysisText = computed(() => (analysis.value?.text || '').trim())
+const analysisSource = computed(() =>
+  report.value?.analysis_source || analysis.value?.source || 'rule')
+const sourceLabel = computed(() => {
+  if (analysisSource.value === 'model') return 'AI 分析'
+  // 未生成快照的周从未调用过模型，不能笼统标成"模型不可用"（模型可能是好的）
+  if (report.value && report.value.generated === false) return '规则建议（未生成）'
+  return '规则建议（模型不可用）'
+})
+const analysisChars = computed(() => analysisText.value.length)
 
 const stats = computed(() => {
   const t = tasks.value, f = focus.value
@@ -114,8 +131,9 @@ onMounted(async () => {
         <span v-if="report" class="wr-state" :class="{ live: !report.generated }">
           {{ report.generated ? `快照 · ${(report.generated_at || '').slice(0, 16).replace('T', ' ')}` : '现算 · 未生成快照' }}
         </span>
-        <button type="button" class="g-btn--sm g-btn--primary" :disabled="generating || loading"
-                @click="generate">{{ generating ? '生成中…' : (report && report.generated ? '重算本周' : '生成周报') }}</button>
+        <GlassButton class="wr-gen" :width="88" :height="30" :radius="10"
+                     :disabled="generating || loading"
+                     @click="generate">{{ generating ? '生成中…' : (report && report.generated ? '重算本周' : '生成周报') }}</GlassButton>
       </div>
     </div>
 
@@ -132,6 +150,21 @@ onMounted(async () => {
           <span class="wr-stat-sub">{{ s.sub }}</span>
         </div>
       </div>
+
+      <section class="wr-block wr-ai">
+        <div class="wr-ai-head">
+          <h4>AI 分析</h4>
+          <span class="wr-ai-badge" :class="{ rule: analysisSource !== 'model' }">{{ sourceLabel }}</span>
+          <span v-if="analysis && analysis.model" class="wr-ai-meta">{{ analysis.model }}</span>
+          <span v-if="analysis && analysis.duration_ms" class="wr-ai-meta">{{ analysis.duration_ms }} ms</span>
+        </div>
+        <p v-if="analysisText" class="wr-ai-text">{{ analysisText }}</p>
+        <p v-else class="wr-empty">暂无分析文本</p>
+        <p v-if="analysis && analysis.error" class="wr-ai-err">{{ analysis.error }}</p>
+        <p v-else class="wr-ai-tip">
+          以上为对数字的定性解读（{{ analysisChars }} 字）；统计口径仍以上方摘要与统计卡片为准。
+        </p>
+      </section>
 
       <div class="wr-cols">
         <section class="wr-block">
@@ -206,11 +239,13 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+/* 抽屉盖在对话之上：用更实一档的玻璃，保证文字不被下层对话干扰 */
 .wr-panel {
   position: absolute; inset: 0; z-index: 25;
   display: flex; flex-direction: column; gap: 12px;
   padding: 14px 20px 20px; overflow-y: auto;
-  background: var(--ai-card);
+  background: var(--glass-bg-strong);
+  -webkit-backdrop-filter: var(--glass-blur-thin); backdrop-filter: var(--glass-blur-thin);
 }
 .wr-head {
   display: flex; align-items: flex-start; justify-content: space-between;
@@ -222,16 +257,19 @@ onMounted(async () => {
   width: 24px; height: 24px; flex: none; border: 1px solid transparent; border-radius: var(--ai-r-sm);
   background: none; color: var(--ai-muted); font-size: 16px; line-height: 1; cursor: pointer;
 }
-.wr-close:hover { background: var(--ai-bg); border-color: var(--ai-border); }
+.wr-close:hover { background: var(--gbtn-bg-soft); border-color: var(--hairline); }
 .wr-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .wr-week-nav { display: inline-flex; align-items: center; gap: 6px; }
 .wr-nav-btn {
-  width: 26px; height: 26px; border: 1px solid var(--ai-border); border-radius: var(--ai-r-sm);
-  background: #fff; color: var(--ai-text); font-size: 15px; line-height: 1; cursor: pointer;
+  width: 26px; height: 26px; border: 1px solid var(--hairline); border-radius: var(--ai-r-sm);
+  background: var(--gbtn-bg); color: var(--ai-text); font-size: 15px; line-height: 1; cursor: pointer;
+  box-shadow: var(--gbtn-rim);
 }
-.wr-nav-btn:hover:not(:disabled) { border-color: var(--ai-accent); color: var(--ai-accent); }
+.wr-nav-btn:hover:not(:disabled) { background: var(--gbtn-bg-hover); color: var(--ai-accent); }
 .wr-nav-btn:disabled { opacity: .4; cursor: not-allowed; }
 .wr-range { font-size: 13px; font-weight: 600; color: var(--ai-text); font-variant-numeric: tabular-nums; }
+/* vue-bits GlassSurface 迁移（2026-12-08）：生成按钮改 GlassButton，scoped 补墨色 */
+.wr-gen :deep(.gs-btn) { color: #dbe7ff; font-weight: 500; }
 .wr-today { border: 0; background: none; color: var(--ai-accent); font-size: 12px; cursor: pointer; padding: 4px 6px; }
 .wr-bar-right { display: inline-flex; align-items: center; gap: 10px; }
 .wr-state { font-size: 11px; color: var(--ai-muted); }
@@ -245,16 +283,36 @@ onMounted(async () => {
 .wr-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
 .wr-stat {
   display: flex; flex-direction: column; gap: 2px; padding: 10px 12px;
-  border: 1px solid var(--ai-border); border-radius: var(--ai-r-md); background: #fff;
+  border: 1px solid var(--hairline); border-radius: var(--ai-r-md); background: var(--gbtn-bg);
+  -webkit-backdrop-filter: var(--gbtn-blur); backdrop-filter: var(--gbtn-blur);
 }
-.wr-stat.warn { border-color: color-mix(in srgb, var(--ai-danger) 40%, var(--ai-border)); }
+.wr-stat.warn { border-color: color-mix(in srgb, var(--ai-danger) 40%, var(--hairline)); }
 .wr-stat-value { font-size: 18px; font-weight: 650; color: var(--ai-text); font-variant-numeric: tabular-nums; }
 .wr-stat.warn .wr-stat-value { color: var(--ai-danger); }
 .wr-stat-label { font-size: 11.5px; color: var(--ai-muted); }
 .wr-stat-sub { font-size: 10.5px; color: var(--ai-muted); }
+.wr-ai-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
+.wr-ai-head h4 { margin: 0; }
+.wr-ai-badge {
+  padding: 1px 8px; border-radius: 999px; font-size: 10.5px;
+  color: var(--ai-accent); border: 1px solid color-mix(in srgb, var(--ai-accent) 45%, var(--ai-border));
+  background: var(--ai-accent-soft);
+}
+.wr-ai-badge.rule {
+  color: var(--ai-warn); border-color: color-mix(in srgb, var(--ai-warn) 45%, var(--hairline));
+  background: color-mix(in srgb, var(--ai-warn) 10%, transparent);
+}
+.wr-ai-meta { font-size: 10.5px; color: var(--ai-muted); font-variant-numeric: tabular-nums; }
+.wr-ai-text {
+  margin: 0; font-size: 12.5px; line-height: 1.75; color: var(--ai-text);
+  white-space: pre-line; word-break: break-word;
+}
+.wr-ai-err { margin: 8px 0 0; font-size: 11px; color: var(--ai-warn); }
+.wr-ai-tip { margin: 8px 0 0; font-size: 11px; color: var(--ai-muted); }
 .wr-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .wr-block {
-  padding: 12px 14px; border: 1px solid var(--ai-border); border-radius: var(--ai-r-md); background: #fff;
+  padding: 12px 14px; border: 1px solid var(--hairline); border-radius: var(--ai-r-md);
+  background: var(--gbtn-bg);
 }
 .wr-block h4 { margin: 0 0 10px; font-size: 12px; font-weight: 600; color: var(--ai-muted); }
 .wr-days { display: flex; align-items: flex-end; gap: 8px; height: 78px; padding: 0 2px; }
@@ -269,7 +327,7 @@ onMounted(async () => {
 .wr-plan-head { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; }
 .wr-plan-name { color: var(--ai-text); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wr-plan-rate { color: var(--ai-muted); flex: none; font-variant-numeric: tabular-nums; }
-.wr-plan-bar { height: 5px; margin: 5px 0 4px; border-radius: 3px; background: var(--ai-bg); overflow: hidden; }
+.wr-plan-bar { height: 5px; margin: 5px 0 4px; border-radius: 3px; background: color-mix(in srgb, var(--ink) 8%, transparent); overflow: hidden; }
 .wr-plan-bar i { display: block; height: 100%; border-radius: 3px; background: var(--ai-ok); }
 .wr-plan-sub { margin: 0; font-size: 11px; color: var(--ai-muted); }
 .wr-overdue { margin-left: 8px; color: var(--ai-danger); }
@@ -277,20 +335,29 @@ onMounted(async () => {
 .wr-advice li { display: flex; gap: 8px; font-size: 12.5px; line-height: 1.65; color: var(--ai-text); }
 .wr-advice-tag {
   flex: none; height: fit-content; margin-top: 2px; padding: 1px 7px; border-radius: 999px;
-  font-size: 10.5px; border: 1px solid var(--ai-border); color: var(--ai-muted); background: var(--ai-bg);
+  font-size: 10.5px; border: 1px solid var(--hairline); color: var(--ai-muted);
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
 }
-.wr-advice li.lv-high .wr-advice-tag { color: var(--ai-danger); border-color: color-mix(in srgb, var(--ai-danger) 40%, var(--ai-border)); background: #FFF7F7; }
-.wr-advice li.lv-warn .wr-advice-tag { color: var(--ai-warn); border-color: color-mix(in srgb, var(--ai-warn) 45%, var(--ai-border)); background: #FFFBF2; }
+.wr-advice li.lv-high .wr-advice-tag {
+  color: var(--ai-danger);
+  border-color: color-mix(in srgb, var(--ai-danger) 40%, var(--hairline));
+  background: color-mix(in srgb, var(--ai-danger) 10%, transparent);
+}
+.wr-advice li.lv-warn .wr-advice-tag {
+  color: var(--ai-warn);
+  border-color: color-mix(in srgb, var(--ai-warn) 45%, var(--hairline));
+  background: color-mix(in srgb, var(--ai-warn) 10%, transparent);
+}
 .wr-foot { display: flex; flex-direction: column; gap: 6px; }
 .wr-caveats-btn { border: 0; background: none; padding: 0; text-align: left; font-size: 11.5px; color: var(--ai-muted); cursor: pointer; }
 .wr-caveats-btn:hover { color: var(--ai-text); }
 .wr-caveats { margin: 0; padding-left: 18px; font-size: 11px; line-height: 1.7; color: var(--ai-muted); }
 .wr-history { display: flex; flex-wrap: wrap; gap: 6px; }
 .wr-history-item {
-  padding: 5px 10px; border: 1px solid var(--ai-border); border-radius: 999px; background: #fff;
+  padding: 5px 10px; border: 1px solid var(--hairline); border-radius: 999px; background: var(--gbtn-bg);
   font-size: 11px; color: var(--ai-muted); cursor: pointer; font-variant-numeric: tabular-nums;
 }
-.wr-history-item:hover { border-color: var(--ai-accent); color: var(--ai-accent); }
+.wr-history-item:hover { background: var(--gbtn-bg-hover); color: var(--ai-accent); }
 .wr-history-item.on { border-color: var(--ai-accent); color: var(--ai-accent); background: var(--ai-accent-soft); }
 @media (max-width: 768px) {
   .wr-panel { padding: 12px 14px 16px; }

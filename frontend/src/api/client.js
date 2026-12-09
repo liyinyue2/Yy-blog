@@ -7,17 +7,38 @@
 const K_ACCESS = 'admin-access'
 const K_REFRESH = 'admin-refresh'
 
+import { ensureSession, clearSession } from '../assistant/session'
+
 let access = sessionStorage.getItem(K_ACCESS) || ''
 let refresh = sessionStorage.getItem(K_REFRESH) || ''
 
 export const isAuthed = () => !!access
 export const accessToken = () => access
 
+/* 登录态是普通变量，组件里的 computed 看不到它的变化。
+   登录门是在 /space 内部切换的、不触发路由跳转，所以"首次登录后必须刷新
+   才出现悬浮助手"这个坑只能靠订阅修。订阅者拿到的就是最新的布尔值。 */
+const authListeners = new Set()
+export const onAuthChange = fn => {
+  authListeners.add(fn)
+  return () => authListeners.delete(fn)
+}
+const notifyAuth = () => {
+  const v = !!access
+  for (const fn of authListeners) {
+    try { fn(v) } catch { /* 单个订阅者异常不影响其他订阅者 */ }
+  }
+}
+
 export const setTokens = (a, r) => {
   access = a
   refresh = r || refresh
   sessionStorage.setItem(K_ACCESS, access)
   sessionStorage.setItem(K_REFRESH, refresh)
+  // 登录 = 一次新会话：生成问候去重用的 session id（已存在则复用，
+  // 刷新页面不会换会话，也就不会重复问候）
+  ensureSession()
+  notifyAuth()
 }
 
 export const clearTokens = () => {
@@ -25,6 +46,9 @@ export const clearTokens = () => {
   refresh = ''
   sessionStorage.removeItem(K_ACCESS)
   sessionStorage.removeItem(K_REFRESH)
+  // 登出即销毁会话标识：下次登录是一个新会话，问候才会再来一次
+  clearSession()
+  notifyAuth()
 }
 
 const send = (path, options = {}, token) => fetch(path, {

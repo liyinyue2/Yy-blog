@@ -4,6 +4,7 @@
  */
 import { ref, computed, onBeforeUnmount } from 'vue'
 import { api, errOf } from '../api/client'
+import GlassButton from './vue-bits/GlassButton.vue'
 
 const props = defineProps({
   focusMinutes: { type: Number, default: 25 },
@@ -60,9 +61,15 @@ onBeforeUnmount(() => clearInterval(tick))
       <span>{{ label }}</span>
     </div>
     <div class="timer-ops">
-      <button type="button" class="g-btn--primary" @click="start">{{ running ? '暂停' : '开始' }}</button>
-      <button type="button" @click="reset">重置</button>
+      <GlassButton class="pomo-btn pomo-btn--primary" :width="65" :height="37" :radius="12" plain @click="start">{{ running ? '暂停' : '开始' }}</GlassButton>
+      <GlassButton class="pomo-btn" :width="65" :height="37" :radius="12" plain @click="reset">重置</GlassButton>
     </div>
     <p v-if="note" class="hint">{{ note }}</p>
   </div>
 </template>
+
+<style scoped>
+/* 番茄钟两键走 GlassSurface 官方折射组件（见 vue-bits/GlassButton.vue），
+   外观由组件承担；「开始」用 primary 类供外部强调，组件内不再叠白底。 */
+.pomo-btn { display: block; }
+</style>

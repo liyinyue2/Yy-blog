@@ -1,19 +1,29 @@
 <script setup>
 /**
- * 工作台 —— 数字空间首页
- * 组件：网站状态 / 今日待办 / 番茄钟 / 内容动态 / 快捷启动 / 最近访问
+ * 工作台 —— 数字空间首页 · v1.0 Liquid Glass 双列布局
+ *
+ * 左列：欢迎语 / 我的状态 / 当前时间 / 快捷启动（+最近访问）
+ * 右列：待办事项 / 待处理提醒 / 番茄钟 / 新闻资讯（真实 RSS）
+ *
+ * 数据全部来自现有接口（stats / todos / alerts / pomodoro / news 代理），
+ * "本月完成"按 todos.completed_at 现算，无任何假数据。
  */
-import { ref, computed, onMounted, inject } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, inject } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, asList, errOf } from '../api/client'
 import { projectStatusLabel } from '../constants'
 import PomodoroCard from '../components/PomodoroCard.vue'
+import GlassCard from '../components/vue-bits/GlassCard.vue'
+import GlassButton from '../components/vue-bits/GlassButton.vue'
+import GlassSurface from '../components/vue-bits/GlassSurface.vue'
+import GlassShortcut from '../components/glass/GlassShortcut.vue'
 import { priorityOf } from './priority'
 
 const router = useRouter()
 
 const stats = ref(null)
 const todos = ref([])
+const doneTodos = ref([])
 const recentArticles = ref([])
 const recentMessages = ref([])
 const recentProjects = ref([])
@@ -21,7 +31,6 @@ const pomodoros = ref([])
 const failed = ref([])
 const loading = ref(true)
 
-/* ---------- 待处理提醒 ---------- */
 const allProjects = ref([])
 const alerts = ref([])
 const alertCounts = ref({ high: 0, medium: 0, info: 0 })
@@ -31,46 +40,39 @@ const refreshAlertBadge = inject('refreshAlertBadge', () => {})
 const LEVELS = { high: '高', medium: '中', info: '提示' }
 
 const applyAlerts = r => {
-  if (!r.ok) {
-    alerts.value = []
-    alertCounts.value = { high: 0, medium: 0, info: 0 }
-    return
-  }
-  alerts.value = asList(r.data.items)
+  if (!r.ok) { alertErr.value = errOf(r.data, '提醒读取失败'); return }
+  const d = asList(r.data)
+  alerts.value = d
   const c = r.data.open_counts || {}
   alertCounts.value = {
-    high: Number(c.high) || 0,
-    medium: Number(c.medium) || 0,
-    info: Number(c.info) || 0,
+    high: Number(c.high || 0), medium: Number(c.medium || 0), info: Number(c.info || 0),
   }
 }
+
 const loadAlerts = async () => {
   const r = await api('/api/space/plans/alerts?status=open&limit=50')
-  if (!r.ok) { alertErr.value = errOf(r.data, '提醒刷新失败'); return }
-  alertErr.value = ''
   applyAlerts(r)
 }
+
 const dismissAlert = async a => {
-  if (dismissingAlert.value !== null) return
   dismissingAlert.value = a.id
   const r = await api(`/api/space/plans/alerts/${a.id}/dismiss`, { method: 'POST' })
   dismissingAlert.value = null
-  if (!r.ok) { alertErr.value = errOf(r.data, '忽略失败'); return }
-  await loadAlerts()          // 只刷新提醒卡片，不重拉站点统计等待办
-  refreshAlertBadge()
+  if (r.ok) { await loadAlerts(); refreshAlertBadge() }
 }
 
 const alertTotal = computed(() => alertCounts.value.high + alertCounts.value.medium + alertCounts.value.info)
-/* 接口按等级排序，这里按 id 取真正最近的三条 */
+
 const recentAlerts = computed(() => [...alerts.value].sort((a, b) => (b.id || 0) - (a.id || 0)).slice(0, 3))
 const projectName = id => allProjects.value.find(p => String(p.id) === String(id))?.name || `项目 #${id}`
 const levelLabel = lv => LEVELS[lv] || '提示'
 const fmtTime = v => String(v || '').slice(5, 16)
 
 const load = async () => {
-  const [s, td, arts, msgs, projs, po, al] = await Promise.all([
+  const [s, td, done, arts, msgs, projs, po, al] = await Promise.all([
     api('/api/stats'),
     api('/api/workspace/todos?limit=8'),
+    api('/api/workspace/todos?limit=200&done=1'),
     api('/api/admin/articles'),
     api('/api/admin/messages'),
     api('/api/admin/projects'),
@@ -78,19 +80,18 @@ const load = async () => {
     api('/api/space/plans/alerts?status=open&limit=50'),
   ])
   const bad = []
-  if (!s.ok) bad.push('站点统计')
-  if (!td.ok) bad.push('待办')
-  if (!po.ok) bad.push('番茄钟')
-  if (!al.ok) bad.push('提醒')
-  failed.value = bad
-  stats.value = s.ok ? s.data : null
-  todos.value = td.ok ? asList(td.data) : []
-  recentArticles.value = arts.ok ? asList(arts.data).slice(0, 4) : []
-  recentMessages.value = msgs.ok ? asList(msgs.data).slice(0, 4) : []
-  allProjects.value = projs.ok ? asList(projs.data) : []
-  recentProjects.value = allProjects.value.slice(0, 3)
-  pomodoros.value = po.ok ? asList(po.data) : []
+  if (s.ok) stats.value = s.data; else bad.push('网站状态')
+  if (td.ok) todos.value = asList(td.data); else bad.push('待办')
+  if (done.ok) doneTodos.value = asList(done.data)
+  if (arts.ok) recentArticles.value = asList(arts.data).slice(0, 5)
+  if (msgs.ok) recentMessages.value = asList(msgs.data).slice(0, 5)
+  if (projs.ok) {
+    recentProjects.value = asList(projs.data).slice(0, 5)
+    allProjects.value = asList(projs.data)
+  }
+  if (po.ok) pomodoros.value = asList(po.data)
   applyAlerts(al)
+  if (bad.length) failed.value = bad
   loading.value = false
 }
 
@@ -99,15 +100,97 @@ const toggleTodo = async t => {
   load()
 }
 
-/* ---------- 番茄钟（组件复用，独立页在「效率工具」） ---------- */
 const todayFocus = computed(() => {
   const d = new Date().toISOString().slice(0, 10)
   return pomodoros.value.filter(p => String(p.started_at || '').slice(0, 10) === d)
     .reduce((n, p) => n + (p.minutes || 0), 0)
 })
+
+/* 本月完成：按 todos.completed_at 的月份现算（真实口径，替代参考图里博客没有的"上月收入"） */
+const doneThisMonth = computed(() => {
+  const prefix = new Date().toISOString().slice(0, 7)
+  return doneTodos.value.filter(t => String(t.completed_at || '').slice(0, 7) === prefix).length
+})
+
 const onPomo = () => load()
 
-/* ---------- 快捷启动 / 最近访问 ---------- */
+/* ---------- 时钟 ---------- */
+const now = ref(new Date())
+let clockTimer = null
+const hhmm = computed(() => now.value.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false }))
+const dateLine = computed(() => now.value.toLocaleDateString('zh-CN', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' }))
+const greeting = computed(() => {
+  const h = now.value.getHours()
+  if (h < 5) return '夜深了'
+  if (h < 11) return '早上好'
+  if (h < 14) return '中午好'
+  if (h < 18) return '下午好'
+  return '晚上好'
+})
+
+/* 模拟指针钟：秒针 6°/s，分针带秒级微移，时针带分钟级微移 */
+const secAngle = computed(() => now.value.getSeconds() * 6)
+const minAngle = computed(() => now.value.getMinutes() * 6 + now.value.getSeconds() * 0.1)
+const hrAngle = computed(() => (now.value.getHours() % 12) * 30 + now.value.getMinutes() * 0.5)
+
+/* ---------- 新闻（真实 RSS 代理） ---------- */
+const news = ref([])
+const newsFailed = ref(false)
+const loadNews = async () => {
+  const r = await api('/api/space/news')
+  if (r.ok && r.data.ok) news.value = r.data.items || []
+  else newsFailed.value = true
+}
+const fmtNewsDate = v => {
+  const m = String(v || '').match(/(\d{4})-(\d{2})-(\d{2})/) || String(v || '').match(/(\w{3}), (\d{2}) (\w{3})/)
+  if (m && m.length >= 4) return `${m[2]}-${m[3]}`
+  return String(v || '').slice(5, 10)
+}
+
+/* ---------- 快捷启动（外链图标 + 站内入口） / 最近访问 ---------- */
+/* 品牌图标：参考稿的彩色 SVG，走 v-html 注入（内容为硬编码常量，无外部输入） */
+const QUICK_SITES = [
+  {
+    label: 'GitHub',
+    to: 'https://github.com',
+    icon: '<svg viewBox="0 0 24 24" style="color:#24292e"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 6v-3.9a3.4 3.4 0 0 0-.9-2.7c3-.3 6.1-1.5 6.1-6.7a5.2 5.2 0 0 0-1.4-3.6 4.8 4.8 0 0 0-.1-3.6S17.5 1.2 14 3.5a13.2 13.2 0 0 0-7 0C3.5 1.2 2.3 1.5 2.3 1.5a4.8 4.8 0 0 0-.1 3.6A5.2 5.2 0 0 0 .8 8.7c0 5.2 3.1 6.4 6.1 6.7A3.4 3.4 0 0 0 6 18.1V22"/></svg>',
+  },
+  {
+    label: 'ChatGPT',
+    to: 'https://chatgpt.com',
+    icon: '<svg viewBox="0 0 24 24" style="color:#10a37f"><path d="M12 3.2a4.6 4.6 0 0 0-4.4 3.3 4.5 4.5 0 0 0-3.1 7.8 4.5 4.5 0 0 0 4.4 6.5 4.5 4.5 0 0 0 7.8-1.1 4.5 4.5 0 0 0 2.4-8.1A4.5 4.5 0 0 0 12 3.2Z"/><path d="m8 6.5 8 4.6v6.4M4.5 14.5l8-4.6 5.5 3.2M8.5 20v-9.2l5.5-3.2"/></svg>',
+  },
+  {
+    label: 'CSDN',
+    to: 'https://www.csdn.net',
+    icon: '<svg viewBox="0 0 24 24" style="color:#fc5531"><path d="M18.5 5.5A9 9 0 1 0 21 12h-4a5 5 0 1 1-1.4-3.5z"/><path d="M13 10h8v4h-8z"/></svg>',
+  },
+  {
+    label: 'Bilibili',
+    to: 'https://www.bilibili.com',
+    icon: '<svg viewBox="0 0 24 24" style="color:#fb7299"><rect x="3" y="7" width="18" height="14" rx="3"/><path d="m8 3 3 3m5-3-3 3M9 12v4m6-4v4"/></svg>',
+  },
+  {
+    label: 'Docker',
+    to: 'https://hub.docker.com',
+    icon: '<svg viewBox="0 0 24 24" style="color:#2496ed"><path d="M2 13h20c-.5 4-3.5 7-8 7H9c-3.5 0-6-2.5-7-7Z"/><path d="M5 9h3v3H5zm4 0h3v3H9zm4 0h3v3h-3zm-4-4h3v3H9zm4 0h3v3h-3zm4 4h3v3h-3z"/></svg>',
+  },
+  {
+    label: 'Google',
+    to: 'https://www.google.com',
+    icon: '<svg viewBox="0 0 24 24" style="color:#4285f4"><path d="M21 12.2c0-.7-.1-1.4-.2-2H12v3.8h5.1a4.4 4.4 0 0 1-1.9 2.9v2.4h3.1c1.8-1.7 2.7-4.2 2.7-7.1Z"/><path d="M12 21c2.5 0 4.6-.8 6.2-2.2l-3.1-2.4c-.9.6-1.9 1-3.1 1-2.4 0-4.5-1.6-5.2-3.8H3.6v2.5A9.4 9.4 0 0 0 12 21Z"/><path d="M6.8 13.6a5.6 5.6 0 0 1 0-3.2V7.9H3.6a9.3 9.3 0 0 0 0 8.2z"/><path d="M12 6.6c1.4 0 2.7.5 3.7 1.5l2.8-2.8A9.2 9.2 0 0 0 3.6 7.9l3.2 2.5c.7-2.2 2.8-3.8 5.2-3.8Z"/></svg>',
+  },
+  {
+    label: 'YouTube',
+    to: 'https://www.youtube.com',
+    icon: '<svg viewBox="0 0 24 24" style="color:#ff0000"><path d="M21 7.2a2.5 2.5 0 0 0-1.8-1.8C17.6 5 12 5 12 5s-5.6 0-7.2.4A2.5 2.5 0 0 0 3 7.2 26 26 0 0 0 2.6 12a26 26 0 0 0 .4 4.8 2.5 2.5 0 0 0 1.8 1.8C6.4 19 12 19 12 19s5.6 0 7.2-.4a2.5 2.5 0 0 0 1.8-1.8 26 26 0 0 0 .4-4.8 26 26 0 0 0-.4-4.8Z"/><path d="m10 9 5 3-5 3z"/></svg>',
+  },
+  {
+    label: '翻译',
+    to: 'https://translate.google.com',
+    icon: '<svg viewBox="0 0 24 24" style="color:#4285f4"><path d="M3 5h12M9 3v2m5 0c-.5 4-3.5 7-7 9m-2-6c1 3 4 6 7 7M14 20l4-10 4 10m-6.5-3h5"/></svg>',
+  },
+]
 const QUICK = [
   { label: '写文章', to: '/space/site/write' },
   { label: '留言审核', to: '/space/site/messages' },
@@ -120,32 +203,145 @@ const recent = ref(JSON.parse(localStorage.getItem('space-recent') || '[]'))
 const go = to => router.push(to)
 
 const onVisible = () => { if (!document.hidden) recent.value = JSON.parse(localStorage.getItem('space-recent') || '[]') }
-onMounted(() => { load(); document.addEventListener('visibilitychange', onVisible) })
+onMounted(() => {
+  load(); loadNews()
+  clockTimer = setInterval(() => { now.value = new Date() }, 1000)
+  document.addEventListener('visibilitychange', onVisible)
+})
+onBeforeUnmount(() => {
+  clearInterval(clockTimer)
+  document.removeEventListener('visibilitychange', onVisible)
+})
 </script>
 
 <template>
   <section class="dash">
     <p v-if="failed.length" class="dash-warn">数据未取到：{{ failed.join('、') }}（其余组件不受影响）</p>
 
-    <div class="dash-grid">
-      <!-- 网站状态 -->
-      <div class="card widget">
-        <h3>网站状态</h3>
-        <div class="kv" v-if="stats">
-          <div><b>{{ stats.articles }}</b><span>文章</span></div>
-          <div><b>{{ stats.categories }}</b><span>分类</span></div>
-          <div><b>{{ stats.messages }}</b><span>留言</span></div>
-          <div><b>{{ stats.subscribers }}</b><span>订阅者</span></div>
-          <div><b>{{ stats.views }}</b><span>总阅读</span></div>
+    <div class="dash-cols">
+      <!-- ============ 左列 ============ -->
+      <div class="dash-left">
+        <!-- 欢迎语：参考稿里是直接压在背景上的文字，没有卡片底板 -->
+        <div class="hello">
+          <h2>{{ greeting }}<span class="hello-wave" aria-hidden="true">👋</span></h2>
+          <p>在代码与热爱之间，探索更大的世界 · Y's Space</p>
         </div>
-        <p v-else class="hint">正在加载…</p>
+
+        <!-- 我的状态 -->
+        <GlassCard class="widget stat-card">
+          <h3><i class="h-ico" style="color:#6366f1"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></i>我的状态</h3>
+          <div class="stats-row" v-if="stats">
+            <div class="stat">
+              <span class="stat-ico gl-stat-ico" style="color:#6366f1"><svg viewBox="0 0 24 24"><path d="M7 3h7l4 4v14H7zM14 3v4h4M10 12h5M10 16h5"/></svg></span>
+              <b>{{ stats.articles }}</b><em>文章</em>
+            </div>
+            <div class="stat">
+              <span class="stat-ico gl-stat-ico" style="color:#0ea5e9"><svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg></span>
+              <b>{{ stats.views }}</b><em>总阅读</em>
+            </div>
+            <div class="stat">
+              <span class="stat-ico gl-stat-ico" style="color:#10b981"><svg viewBox="0 0 24 24"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H6l-3 2v-6.5A7.5 7.5 0 1 1 20 11.5z"/></svg></span>
+              <b>{{ stats.messages }}</b><em>留言</em>
+            </div>
+            <div class="stat">
+              <span class="stat-ico gl-stat-ico" style="color:#f59e0b"><svg viewBox="0 0 24 24"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 20a7.5 7.5 0 0 1 15 0"/></svg></span>
+              <b>{{ stats.subscribers }}</b><em>订阅者</em>
+            </div>
+            <div class="stat">
+              <span class="stat-ico gl-stat-ico" style="color:#22c55e"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 2.5 2.5L16 9"/></svg></span>
+              <b>{{ doneThisMonth }}</b><em>本月完成</em>
+            </div>
+          </div>
+          <p v-else class="hint">正在加载…</p>
+        </GlassCard>
+
+        <!-- 当前时间：数字 + 模拟指针钟 -->
+        <GlassCard class="widget clock-card">
+          <div class="clock-face">
+            <b>{{ hhmm }}</b>
+            <span>{{ dateLine }}</span>
+            <div class="clock-meta">
+              <span>今日专注 <b>{{ todayFocus }}</b> 分钟</span>
+              <span v-if="alertTotal">待处理提醒 <b>{{ alertTotal }}</b> 条</span>
+            </div>
+          </div>
+          <div class="analog-clock" aria-hidden="true">
+            <span class="hand hour" :style="{ transform: `rotate(${hrAngle}deg)` }"></span>
+            <span class="hand minute" :style="{ transform: `rotate(${minAngle}deg)` }"></span>
+            <span class="hand second" :style="{ transform: `rotate(${secAngle}deg)` }"></span>
+            <i class="clock-pin"></i>
+          </div>
+        </GlassCard>
+
+        <!-- 快捷启动：参考稿是 8 个图标的一行双排。
+             站内入口与最近访问原本塞在这张卡里，把卡撑到 414px 高、首屏放不下，
+             已移到下方「更多」区，入口一个不少。 -->
+        <GlassCard class="widget">
+          <div class="al-head">
+            <h3><i class="h-ico" style="color:#f59e0b"><svg viewBox="0 0 24 24"><path d="m13 2-9 12h7l-1 8 10-13h-7z"/></svg></i>快捷启动</h3>
+            <router-link to="/space/bookmarks" class="al-more">自定义</router-link>
+          </div>
+          <div class="qs-grid">
+            <GlassShortcut v-for="q in QUICK_SITES" :key="q.label" plain
+                           :label="q.label" :href="q.to" :icon="q.icon" />
+          </div>
+        </GlassCard>
       </div>
 
+      <!-- ============ 右列 ============ -->
+      <div class="dash-right">
+        <!-- 待办事项：首屏 5 条，其余走「更多」——参考稿同样是短列表 -->
+        <GlassCard class="widget">
+          <div class="al-head">
+            <h3><i class="h-ico" style="color:#8b5cf6"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18m-4 9 2.5 2.5L16 9"/></svg></i>待办事项</h3>
+            <router-link to="/space/todos" class="al-more">更多 ›</router-link>
+          </div>
+          <ul class="todo-list">
+            <li v-for="t in todos.slice(0, 5)" :key="t.id">
+              <GlassSurface class="tick" :class="{ on: t.done }" :width="19" :height="19"
+                            :border-radius="6" :border-width="0.16" :blur="3" :opacity="0.93"
+                            :brightness="50" :background-opacity="0" :saturation="1.1"
+                            :refraction="false"
+                            :red-offset="0" :green-offset="0" :blue-offset="0" role="button"
+                            :aria-label="t.done ? '标记未完成' : '标记完成'"
+                            @click="toggleTodo(t)">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5 10 17l9-10"/></svg>
+              </GlassSurface>
+              <span :class="{ done: t.done }">{{ t.content }}</span>
+              <em class="g-tag" :class="'p-' + priorityOf(t.priority).tone">{{ priorityOf(t.priority).label }}</em>
+              <em v-if="t.due" class="g-tag">{{ t.due }}</em>
+            </li>
+            <li v-if="!todos.length && !loading" class="hint">暂无待办，去「工具箱 → 待办事项」添加。</li>
+          </ul>
+        </GlassCard>
+
+        <!-- 新闻资讯（真实 RSS） -->
+        <GlassCard class="widget news-card">
+          <div class="al-head">
+            <h3><i class="h-ico" style="color:#ef4444"><svg viewBox="0 0 24 24"><path d="M12 22c4.5 0 7-3.2 7-7.2 0-3-1.6-5.5-4.2-8.3-.1 2.5-1.2 3.6-2.2 4.2C12.8 6.2 10 3 8.2 2 8.5 6.5 5 9.5 5 14.8 5 19 7.8 22 12 22Z"/></svg></i>新闻资讯</h3>
+            <a href="https://news.qq.com" target="_blank" rel="noopener" class="al-more">更多 ›</a>
+          </div>
+          <ul class="news-list">
+            <li v-for="(n, i) in news.slice(0, 6)" :key="i">
+              <span class="news-dot" aria-hidden="true"></span>
+              <a :href="n.link" target="_blank" rel="noopener" :title="n.title">{{ n.title }}</a>
+              <span class="news-date">{{ fmtNewsDate(n.date) }}</span>
+            </li>
+            <li v-if="!news.length" class="hint">{{ newsFailed ? '新闻源暂时不可用（不影响其它功能）' : '正在加载…' }}</li>
+          </ul>
+        </GlassCard>
+      </div>
+    </div>
+
+    <!-- ============ 首屏之下 ============
+         参考稿首屏只有 5 张卡。其余面板移到这里，滚动即可到达，
+         功能入口一个不少，也不会把首屏撑成普通后台。 -->
+    <section class="dash-extra" aria-label="更多面板">
       <!-- 待处理提醒 -->
-      <div class="card widget alerts-widget">
+      <GlassCard class="widget alerts-widget">
         <div class="al-head">
-          <h3>待处理提醒</h3>
-          <router-link to="/space/alerts" class="al-more">查看全部</router-link>
+          <h3><i class="h-ico" style="color:#f59e0b"><svg viewBox="0 0 24 24"><path d="M12 3a5.5 5.5 0 0 0-5.5 5.5c0 4-1.5 5.5-1.5 5.5h14s-1.5-1.5-1.5-5.5A5.5 5.5 0 0 0 12 3zM10 18a2 2 0 0 0 4 0"/></svg></i>待处理提醒</h3>
+          <router-link to="/space/alerts" class="al-more">更多 ›</router-link>
         </div>
         <div class="al-summary">
           <span class="al-total">总计 <b>{{ alertTotal }}</b></span>
@@ -162,55 +358,30 @@ onMounted(() => { load(); document.addEventListener('visibilitychange', onVisibl
             <div class="al-meta">
               <span>{{ projectName(a.project_id) }}</span>
               <span>{{ fmtTime(a.created_at) }}</span>
-              <button type="button" class="al-dismiss" :disabled="dismissingAlert !== null"
-                      @click="dismissAlert(a)">{{ dismissingAlert === a.id ? '忽略中…' : '忽略' }}</button>
+              <GlassSurface class="al-dismiss" :width="56" :height="24" :border-radius="8"
+                            :border-width="0.14" :blur="3" :opacity="0.93" :brightness="50"
+                            :background-opacity="0" :saturation="1.1"
+                            :refraction="false"
+                            :red-offset="0" :green-offset="0" :blue-offset="0"
+                            role="button"
+                            @click="!dismissingAlert && dismissAlert(a)">{{ dismissingAlert === a.id ? '忽略中…' : '忽略' }}</GlassSurface>
             </div>
           </li>
           <li v-if="!recentAlerts.length && !loading" class="hint al-empty">暂无风险提醒</li>
         </ul>
         <p v-if="alertErr" class="al-err">{{ alertErr }}</p>
-      </div>
+      </GlassCard>
 
       <!-- 番茄钟 -->
-      <div class="card widget">
-        <h3>番茄钟</h3>
+      <GlassCard class="widget">
+        <h3><i class="h-ico" style="color:#ef4444"><svg viewBox="0 0 24 24"><path d="M12 8a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM12 5V3M9 2h6M12 11v4h3"/></svg></i>番茄钟</h3>
         <PomodoroCard @completed="onPomo" />
         <p class="hint">今日专注 {{ todayFocus }} 分钟</p>
-      </div>
-
-      <!-- 今日待办 -->
-      <div class="card widget">
-        <h3>待办事项</h3>
-        <ul class="todo-list">
-          <li v-for="t in todos" :key="t.id">
-            <button type="button" class="tick" :class="{ on: t.done }" @click="toggleTodo(t)"
-                    :aria-label="t.done ? '标记未完成' : '标记完成'">✓</button>
-            <span :class="{ done: t.done }">{{ t.content }}</span>
-            <em class="g-tag" :class="'p-' + priorityOf(t.priority).tone">{{ priorityOf(t.priority).label }}</em>
-            <em v-if="t.due" class="g-tag">{{ t.due }}</em>
-          </li>
-          <li v-if="!todos.length && !loading" class="hint">暂无待办，去「效率工具 → 待办事项」添加。</li>
-        </ul>
-      </div>
-
-      <!-- 快捷启动 -->
-      <div class="card widget">
-        <h3>快捷启动</h3>
-        <div class="quick">
-          <button v-for="q in QUICK" :key="q.to" type="button" @click="go(q.to)">{{ q.label }}</button>
-        </div>
-        <h3 class="mt">最近访问</h3>
-        <ul class="recent">
-          <li v-for="(r, i) in recent.slice(0, 6)" :key="i">
-            <button type="button" @click="go(r.to)">{{ r.label }}</button><span>{{ r.at }}</span>
-          </li>
-          <li v-if="!recent.length" class="hint">还没有访问记录。</li>
-        </ul>
-      </div>
+      </GlassCard>
 
       <!-- 内容动态 -->
-      <div class="card widget span2">
-        <h3>内容动态</h3>
+      <GlassCard class="widget">
+        <h3><i class="h-ico" style="color:#0ea5e9"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg></i>内容动态</h3>
         <div class="feed">
           <div>
             <h4>最近更新的文章</h4>
@@ -234,47 +405,271 @@ onMounted(() => { load(); document.addEventListener('visibilitychange', onVisibl
             </ul>
           </div>
         </div>
-      </div>
-    </div>
+      </GlassCard>
+
+      <!-- 站内入口 + 最近访问（原在快捷启动卡内） -->
+      <GlassCard class="widget">
+        <h3><i class="h-ico" style="color:#6366f1"><svg viewBox="0 0 24 24"><path d="M4 7h16v13H4zM4 7l3-4h10l3 4"/></svg></i>站内入口</h3>
+        <div class="quick">
+          <GlassButton v-for="q in QUICK" :key="q.to" class="quick-btn" plain
+                       :width="104" :height="34" :radius="11" @click="go(q.to)">{{ q.label }}</GlassButton>
+        </div>
+        <h3 class="mt">最近访问</h3>
+        <ul class="recent">
+          <li v-for="(r, i) in recent.slice(0, 6)" :key="i">
+            <GlassButton :width="112" :height="28" :radius="9" plain @click="go(r.to)">{{ r.label }}</GlassButton><span>{{ r.at }}</span>
+          </li>
+          <li v-if="!recent.length" class="hint">还没有访问记录。</li>
+        </ul>
+      </GlassCard>
+    </section>
   </section>
 </template>
 
 <style scoped>
+/* 双列布局：左 1fr / 右 1fr，窄屏回落单列 */
+.dash-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 22px; align-items: start; }
+.dash-left, .dash-right { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+/* 右列顶部让出与问候语等高的空间，两张首卡才能像参考稿那样左右齐平。
+   128 = 问候语块高（标题 28×1.25 + 间距 9 + 副标题 17 + 下边距 38） */
+.dash-right { padding-top: 128px; }
+/* 首屏卡片内边距收紧一档：参考稿的留白比默认 .card 更紧，
+   松一点就会把快捷启动顶到 Dock 上 */
+.dash-cols .card { padding: 18px 20px; }
+
+/* 首屏之下的面板：两列，滚动可见。
+   顶部留 120px 让出悬浮 Dock 的位置，首屏只有 5 张卡 + Dock */
+.dash-extra {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
+  margin-top: 120px;
+  align-items: start;
+}
+
+/* 欢迎语：参考稿直接压在背景上，没有卡片底板。
+   加一层极淡的文字辉光，保证落在城市亮部时仍然可读 */
+.hello { padding: 0 4px 6px; margin-bottom: 38px; }
+.hello h2 { margin: 0; font-size: 28px; font-weight: 700; letter-spacing: -.03em; color: #0f172a; text-shadow: 0 1px 14px rgba(255, 255, 255, .70); }
+.hello-wave { margin-left: 6px; }
+.hello p { margin: 9px 0 0; font-size: 12.5px; color: #46586f; letter-spacing: .01em; }
+
+/* 待办行：正文省略号 + 标签不换行（否则长标题会把「普通」压成竖排单字） */
+.todo-list li { min-width: 0; gap: 11px; }
+.todo-list li > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.todo-list .g-tag { flex: none; white-space: nowrap; }
+
+/* 待办复选框：外观由 GlassSurface 折射承担。
+   未勾选 = 透明玻璃方框；勾选 = 填充靛蓝并显白色对勾。
+   hover 玻璃高光：提亮 + 投影增强 + 微升起（与玻璃按钮交互语言一致）。 */
+.todo-list .tick {
+  flex: none;
+  width: 19px !important; height: 19px !important;
+  border-radius: 6px !important;
+  cursor: pointer;
+  color: transparent;
+  transition: background .25s var(--ease-jelly),
+              box-shadow var(--gl-t-fast) var(--gl-ease, ease),
+              transform var(--gl-t-fast) var(--gl-ease, ease);
+}
+.todo-list .tick:hover {
+  background: rgba(255, 255, 255, 0.28) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.40),
+    0 6px 14px -7px rgba(84, 96, 140, 0.34) !important;
+  transform: translateY(-1px);
+}
+.todo-list .tick:active { transform: scale(var(--gl-press-scale, 0.965)); }
+.todo-list .tick svg {
+  width: 12px; height: 12px;
+  fill: none; stroke: #fff; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round;
+  opacity: 0; transition: opacity .2s var(--ease-jelly);
+}
+.todo-list .tick.on {
+  background: linear-gradient(180deg, #8a93f4, #6366f1) !important;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .55), 0 2px 7px rgba(99, 102, 241, .40) !important;
+}
+.todo-list .tick.on svg { opacity: 1; }
+
+/* 卡片标题图标：参考稿的彩色小图标 */
+.h-ico { width: 21px; height: 21px; flex: none; display: inline-flex; }
+.h-ico svg { width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+
+/* 状态卡：参考稿的「图标 + 数值 + 标签」五等分 */
+.stats-row { display: flex; justify-content: space-between; gap: 8px; text-align: center; }
+.stat { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 0; }
+.stat-ico { width: 24px; height: 24px; color: #94a3b8; }
+.stat-ico svg { width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.stat b { font-size: 24px; font-weight: 700; letter-spacing: -.02em; color: #16213a; font-variant-numeric: tabular-nums; line-height: 1.1; text-shadow: 0 1px 2px rgba(255, 255, 255, .55); }
+.stat em { font-style: normal; font-size: 11px; color: #5c6a80; white-space: nowrap; }
+
+/* 时钟卡：大号数字 + 模拟指针钟。
+   不再自带不透明白底——参考稿的时间卡同样是玻璃，只是多一层淡紫光晕 */
+.clock-card {
+  display: flex; align-items: center; justify-content: space-between; gap: 20px;
+  min-height: 186px;
+}
+.clock-card::after {
+  background:
+    radial-gradient(70% 92% at 94% 14%, rgba(202, 186, 250, .18) 0%, transparent 60%),
+    radial-gradient(62% 86% at 6% 96%, rgba(170, 202, 250, .16) 0%, transparent 64%);
+}
+.clock-face b { font-size: 70px; font-weight: 700; letter-spacing: -3px; color: #262a63; font-variant-numeric: tabular-nums; line-height: 1; }
+.clock-face > span { display: block; margin-top: 12px; font-size: 12.5px; color: #5a5fa8; font-weight: 500; }
+.clock-meta { display: flex; flex-wrap: wrap; gap: 8px 14px; margin-top: 13px; }
+.clock-meta span { font-size: 11.5px; color: #6a7290; }
+.clock-meta b { font-size: 13px; color: #4f46e5; font-variant-numeric: tabular-nums; }
+
+.analog-clock {
+  position: relative; flex: none;
+  width: 122px; height: 122px; border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, .92);
+  background: radial-gradient(circle at 34% 26%, rgba(255, 255, 255, .70), rgba(226, 232, 255, .34) 62%, rgba(198, 208, 248, .22));
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  box-shadow:
+    inset 0 3px 8px rgba(255, 255, 255, .95),
+    inset 0 -6px 14px rgba(150, 166, 226, .22),
+    0 8px 20px -8px rgba(70, 92, 160, .26);
+}
+/* 刻度：12 条短线，比纯靠指针更像一只真表 */
+.analog-clock::before {
+  content: "";
+  position: absolute; inset: 7px;
+  border-radius: 50%;
+  background:
+    repeating-conic-gradient(from 0deg,
+      rgba(72, 88, 150, .30) 0deg 1.4deg, transparent 1.4deg 30deg);
+  -webkit-mask: radial-gradient(circle, transparent 41px, #000 41px, #000 47px, transparent 47px);
+  mask: radial-gradient(circle, transparent 41px, #000 41px, #000 47px, transparent 47px);
+  opacity: .85;
+}
+.hand { position: absolute; bottom: 50%; left: 50%; transform-origin: bottom center; border-radius: 4px; }
+.hand.hour { width: 5px; height: 32px; margin-left: -2.5px; background: #2f3a5c; }
+.hand.minute { width: 2.5px; height: 42px; margin-left: -1.25px; background: #5b62b8; }
+.hand.second { width: 1.5px; height: 48px; margin-left: -.75px; background: #e0608f; }
+.clock-pin { position: absolute; top: 50%; left: 50%; width: 9px; height: 9px; border-radius: 50%; background: #5b62b8; transform: translate(-50%, -50%); box-shadow: 0 0 0 3px rgba(255, 255, 255, .80); }
+
+/* 快捷启动：果冻底座 + 品牌色图标 */
+.qs-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px 12px; }
+.qs-tile { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 1px 0; text-decoration: none; transition: transform .35s var(--ease-jelly, ease); }
+.qs-tile:hover { transform: translateY(-4px); }
+/* 图标底座：外观由 GlassSurface 的折射负责，这里只保留尺寸与居中 */
+.qs-icon { width: 42px !important; height: 42px !important; border-radius: 14px !important; }
+.qs-icon__svg { display: grid; place-items: center; width: 100%; height: 100%; }
+.qs-icon__svg :deep(svg) { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.qs-tile em { font-style: normal; font-size: 10.5px; color: #46586f; font-weight: 500; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 新闻：红点 + 标题 + 日期，与参考稿同构。
+   hover 玻璃高光：整行扫过一层白玻璃底 + 红点呼吸放大。 */
+.news-list { list-style: none; display: flex; flex-direction: column; gap: 0; }
+.news-list li {
+  display: flex; align-items: center; gap: 10px;
+  padding: 7px 8px; margin: 0 -6px;
+  border-radius: 9px;
+  box-shadow: inset 0 -1px 0 rgba(15, 23, 42, .06);
+  transition: background var(--gl-t-fast, 160ms) var(--gl-ease, ease),
+              box-shadow var(--gl-t-fast, 160ms) var(--gl-ease, ease);
+}
+.news-list li:last-child { box-shadow: none; }
+.news-list li:hover {
+  background: var(--gl-tint, rgba(255, 255, 255, 0.52));
+  -webkit-backdrop-filter: blur(var(--gl-blur-sm, 14px)) saturate(var(--gl-sat-sm, 1.5));
+  backdrop-filter: blur(var(--gl-blur-sm, 14px)) saturate(var(--gl-sat-sm, 1.5));
+  box-shadow:
+    inset 0 1px 0 var(--gl-hl-top, rgba(255, 255, 255, 0.92)),
+    inset 0 -1px 0 var(--gl-hl-bottom, rgba(255, 255, 255, 0.36)),
+    inset 0 -1px 0 rgba(15, 23, 42, .06),
+    0 3px 10px -6px rgba(84, 96, 140, 0.22);
+}
+.news-list li:hover:last-child {
+  box-shadow:
+    inset 0 1px 0 var(--gl-hl-top, rgba(255, 255, 255, 0.92)),
+    inset 0 -1px 0 var(--gl-hl-bottom, rgba(255, 255, 255, 0.36)),
+    0 3px 10px -6px rgba(84, 96, 140, 0.22);
+}
+.news-dot {
+  width: 5px; height: 5px; flex: none; border-radius: 50%;
+  background: #f2726f; box-shadow: 0 0 0 3px rgba(242, 114, 111, .14);
+  transition: transform var(--gl-t-fast, 160ms) var(--gl-ease, ease),
+              box-shadow var(--gl-t-fast, 160ms) var(--gl-ease, ease);
+}
+.news-list li:hover .news-dot {
+  transform: scale(1.25);
+  box-shadow: 0 0 0 4px rgba(242, 114, 111, .18);
+}
+.news-list a {
+  flex: 1; min-width: 0; font-size: 13px; color: #33455f;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.news-list a:hover { color: var(--accent); }
+.news-date { font-size: 11px; color: #8b96a8; flex: none; font-variant-numeric: tabular-nums; }
+
+/* 以下为原有提醒卡样式（保留） */
 .al-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .al-head h3 { margin: 0; }
-.al-more { font-size: 12px; color: var(--ai-accent, #4778E8); }
-.al-more:hover { color: var(--ai-accent, #4778E8); transform: none; }
+.al-more { font-size: 12px; color: var(--accent); }
+.al-more:hover { color: var(--accent); transform: none; }
 .al-summary { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 14px; }
 .al-summary > span {
   display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px;
-  font-size: 11.5px; border: 1px solid var(--ai-border, #E8EAF0);
-  border-radius: var(--ai-r-sm, 8px); background: var(--ai-bg, #F7F8FA);
-  color: var(--ai-muted, #8A9099);
+  font-size: 11.5px; border: 1px solid var(--hairline);
+  border-radius: var(--r-s); background: var(--gbtn-bg);
+  color: var(--ink-3);
 }
-.al-summary b { font-size: 13px; color: var(--ai-text, #20242C); font-variant-numeric: tabular-nums; }
+.al-summary b { font-size: 13px; color: var(--ink); font-variant-numeric: tabular-nums; }
 .al-list { list-style: none; display: flex; flex-direction: column; gap: 8px; }
 .al-list li {
-  padding: 9px 12px; border: 1px solid var(--ai-border, #E8EAF0);
-  border-radius: var(--ai-r-md, 12px); background: var(--ai-card, #FFFFFF);
+  padding: 9px 12px; border: 1px solid var(--hairline);
+  border-radius: var(--r-m); background: var(--gbtn-bg-soft);
 }
 .al-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.al-title { font-size: 13px; color: var(--ai-text, #20242C); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.al-meta { display: flex; align-items: center; gap: 8px; margin-top: 5px; font-size: 11.5px; color: var(--ai-muted, #8A9099); }
+.al-title { font-size: 13px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.al-meta { display: flex; align-items: center; gap: 8px; margin-top: 5px; font-size: 11.5px; color: var(--ink-3); }
 .al-meta > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .al-dismiss {
-  margin-left: auto; flex: none; padding: 2px 9px; font-size: 11.5px;
-  border: 1px solid var(--ai-border, #E8EAF0); border-radius: var(--ai-r-sm, 8px);
-  background: var(--ai-card, #FFFFFF); color: var(--ai-muted, #8A9099); box-shadow: none;
+  margin-left: auto; flex: none;
+  width: 56px !important; height: 24px !important;
+  font-size: 11.5px; color: var(--ink-3);
+  cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+  line-height: 1;
+  /* 2026-12-08 玻璃感回归：恢复官方 fallback 毛玻璃（blur 3px 由组件 :blur 控制），
+     小按钮提合成层，滚动时 GPU 缓存采样 */
+  will-change: backdrop-filter;
 }
-.al-dismiss:hover:not(:disabled) { background: var(--ai-bg, #F7F8FA); color: var(--ai-text, #20242C); transform: none; }
 .al-lv {
   display: inline-flex; align-items: center; padding: 2px 8px; flex: none;
-  border-radius: var(--ai-r-sm, 8px); font-size: 11px;
+  border-radius: var(--r-s); font-size: 11px;
   background: color-mix(in srgb, currentColor 10%, transparent);
 }
-.lv-high { color: var(--ai-danger, #D9534F); }
-.lv-medium { color: var(--ai-warn, #D99A35); }
-.lv-info { color: var(--ai-muted, #8A9099); }
+.lv-high { color: var(--danger); }
+.lv-medium { color: var(--warn); }
+.lv-info { color: var(--ink-3); }
 .al-list li.al-empty { padding: 18px 0; border: 0; background: none; text-align: center; }
-.al-err { margin-top: 8px; font-size: 11.5px; color: var(--ai-danger, #D9534F); }
+.al-err { margin-top: 8px; font-size: 11.5px; color: var(--danger); }
+
+@media (max-width: 1080px) {
+  .dash-cols { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* ---------- GlassSurface 接入后的补充 ----------
+   glass-surface 内部已有 padding:.5rem（8px），会给 tick / 图标底座
+   这类小控件挤出多余空隙，这里对小尺寸实例归零。 */
+.todo-list .tick :deep(.glass-surface__content),
+.al-dismiss :deep(.glass-surface__content),
+.qs-icon :deep(.glass-surface__content) {
+  padding: 0;
+}
+
+/* 液态透明（2026-12-08）：tick / al-dismiss 已切到 refraction=true，
+   不再叠加白底与 backdrop-filter——折射本身负责质感，白底会盖住折射。
+   仅保留 hover/选中态的高光阴影（见 tick 规则）。 */
+
+/* 站内入口 / 最近访问按钮：横向排布，超出换行 */
+.quick { display: flex; flex-wrap: wrap; gap: 8px; }
+.quick-btn { flex: none; }
+.recent li { display: flex; align-items: center; gap: 10px; }
+.recent li > span { font-size: 11px; color: var(--ink-3); }
 </style>

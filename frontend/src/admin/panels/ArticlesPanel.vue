@@ -8,6 +8,8 @@ import { api, asList, errOf } from '../../api/client'
 import DataState from '../../components/ui/DataState.vue'
 import { confirmAsk } from '../../composables/useConfirm'
 import { vSlideBall } from '../../directives/slideBall'
+import { fileToBase64, ACCEPT_DOCS } from '../../utils/docImport'
+import GlassButton from '../../components/vue-bits/GlassButton.vue'
 
 const props = defineProps({ autoOpen: { type: Boolean, default: false } })
 
@@ -108,15 +110,10 @@ const pickDoc = async e => {
   if (!file) return
   importing.value = true; note.value = ''
   try {
-    const buf = await file.arrayBuffer()
-    let bin = ''
-    const bytes = new Uint8Array(buf)
-    for (let i = 0; i < bytes.length; i += 0x8000) {
-      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000))
-    }
+    const data = await fileToBase64(file)
     const r = await api('/api/admin/convert', {
       method: 'POST',
-      body: JSON.stringify({ filename: file.name, data: btoa(bin) }),
+      body: JSON.stringify({ filename: file.name, data }),
     })
     if (!r.ok) { note.value = errOf(r.data, '导入失败'); return }
     if (!open.value) startNew()
@@ -138,13 +135,13 @@ onMounted(() => { load(); if (props.autoOpen) startNew() })
 <template>
   <section class="panel">
     <header class="panel-head">
-      <div><h2>文章</h2><p class="hint">{{ rows.length }} 篇 · 支持 Word / PDF 导入</p></div>
+      <div><h2>文章</h2><p class="hint">{{ rows.length }} 篇 · 支持 Word / PDF / Markdown / TXT 导入</p></div>
       <div class="panel-ops">
         <label class="g-btn">
-          {{ importing ? '解析中…' : '导入 Word / PDF' }}
-          <input type="file" accept=".docx,.pdf" hidden :disabled="importing" @change="pickDoc" />
+          {{ importing ? '解析中…' : '导入文档' }}
+          <input type="file" :accept="ACCEPT_DOCS" hidden :disabled="importing" @change="pickDoc" />
         </label>
-        <button type="button" class="g-btn g-btn--primary" @click="startNew">新建文章</button>
+        <GlassButton class="art-new" :width="88" :height="30" :radius="10" @click="startNew">新建文章</GlassButton>
       </div>
     </header>
 
@@ -169,21 +166,23 @@ onMounted(() => { load(); if (props.autoOpen) startNew() })
             </span>
           </div>
           <div class="row-ops">
-            <button type="button" class="g-btn--sm" @click="startEdit(a)">编辑</button>
-            <button type="button" class="danger g-btn--sm" @click="remove(a)">删除</button>
+            <GlassButton class="art-edit" plain :width="52" :height="28" :radius="9" @click="startEdit(a)">编辑</GlassButton>
+            <GlassButton class="art-del" plain :width="52" :height="28" :radius="9" @click="remove(a)">删除</GlassButton>
           </div>
         </li>
         <li v-if="!shown.length" class="hint pad">没有匹配「{{ query }}」的文章。</li>
       </ul>
     </DataState>
 
-    <!-- 编辑器抽屉 -->
+    <!-- 编辑器抽屉：Teleport 到 body，避免被 .admin-content 的 backdrop-filter
+         创建的包含块困住（否则 position:fixed 只覆盖内容区，底部露出壁纸） -->
+    <Teleport to="body">
     <transition name="drawer">
       <div v-if="open" class="drawer-mask" @click.self="close">
         <form class="drawer" @submit.prevent="save">
           <header class="drawer-head">
             <h3>{{ editingSlug ? '编辑文章' : '新建文章' }}</h3>
-            <button type="button" class="g-btn--sm" @click="close">收起</button>
+            <GlassButton class="art-collapse" plain :width="52" :height="28" :radius="9" @click="close">收起</GlassButton>
           </header>
 
           <div class="field">
@@ -228,12 +227,21 @@ onMounted(() => { load(); if (props.autoOpen) startNew() })
           </div>
 
           <footer class="drawer-foot">
-            <button type="submit" class="g-btn g-btn--primary" :disabled="saving">{{ saving ? '保存中…' : '保存' }}</button>
+            <GlassButton type="submit" class="art-save" plain :width="76" :height="30" :radius="10" :disabled="saving">{{ saving ? '保存中…' : '保存' }}</GlassButton>
             <button type="button" @click="close">取消</button>
             <span class="hint">{{ note }}</span>
           </footer>
         </form>
       </div>
     </transition>
+    </Teleport>
   </section>
 </template>
+
+<style scoped>
+/* vue-bits GlassButton 迁移（2026-12-08）：玻璃外观由组件承担，scoped 补墨色 */
+/* 注：panel-head 的「导入文档」是 <label class="g-btn"> 文件导入触发器，非原生 button，按任务范围保留原样 */
+.art-new :deep(.gs-btn),
+.art-save :deep(.gs-btn) { color: #dbe7ff; font-weight: 500; }
+.art-del :deep(.gs-btn) { color: #fca5a5; }
+</style>

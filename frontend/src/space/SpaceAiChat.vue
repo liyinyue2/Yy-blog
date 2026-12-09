@@ -15,8 +15,12 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { api, asList, errOf } from '../api/client'
 import { confirmAsk } from '../composables/useConfirm'
 import { assistant } from '../assistant/status'
+import { QUICK_ACTIONS } from '../assistant/quickActions'
+import { takePending, markInjected, pollOnce, flushAfterRequest } from '../assistant/events'
 import KnowledgeLinks from './KnowledgeLinks.vue'
 import WeeklyReportPanel from './WeeklyReportPanel.vue'
+import GlassButton from '../components/vue-bits/GlassButton.vue'
+import GlassIconButton from '../components/glass/GlassIconButton.vue'
 
 const convs = ref([])
 const current = ref(null)
@@ -63,7 +67,11 @@ const open = async c => {
   const r = await api(`/api/space/ai/conversations/${c.id}/messages`)
   messages.value = (r.ok ? asList(r.data) : []).map(m => ({
     ...m,
-    phase: m.role === 'assistant' ? 'completed' : undefined,
+    // 主动消息单独一个 phase：它没有"执行过程"，也不参与重新生成
+    origin: m.origin || '',
+    phase: m.role === 'assistant'
+      ? (m.origin === 'proactive' ? 'proactive' : 'completed')
+      : undefined,
     flowOpen: false,
     flowTouched: false,
     endedAt: 0,
@@ -71,6 +79,7 @@ const open = async c => {
     actions: (m.actions || []).map(a => hydrateAction(a)),
   }))
   await scroll(true)
+  await drainProactive()
 }
 const create = async () => {
   const r = await api('/api/space/ai/conversations', { method: 'POST', body: JSON.stringify({ title: '新的对话' }) })
@@ -90,14 +99,19 @@ const remove = async c => {
   await loadConvs()
 }
 
-/* ---------- 欢迎态快捷建议（对应真实只读工具） ---------- */
-const SUGGESTIONS = [
-  { label: '查询我的待办', text: '我现在还有哪些待办没完成？' },
-  { label: '分析我的项目进度', text: '分析一下我各个项目当前的状态和进度' },
-  { label: '本周复盘', text: '帮我复盘这一周：任务完成情况、专注时长和计划执行表现，并给出改进建议' },
-  { label: '找回以前的笔记', text: '我以前记过关于番茄钟的笔记吗？' },
-]
-const useSuggestion = s => { input.value = s.text; send() }
+/* ---------- 快捷操作（6 条，每条都走真实工具与真实 SSE） ---------- */
+const SUGGESTIONS = QUICK_ACTIONS
+const useSuggestion = a => runQuick(a)
+const runQuick = a => {
+  if (!a || sending.value) return
+  // 「自由对话」不预设句子：它就是把光标放回输入框
+  if (a.key === 'free' || !a.text) {
+    taEl.value?.focus()
+    return
+  }
+  input.value = a.text
+  send()
+}
 
 /* ---------- 滚动与输入 ---------- */
 /* 用户主动向上滚动时，暂停自动跟随；重新滚到底后恢复 */
@@ -205,8 +219,12 @@ const stageList = m => {
   return out
 }
 
-const flowState = m => {
-  if (m.phase === 'failed') return 'failed'
+/* 思考态文案：跟着真实阶段走，不是循环播放的假动画 */
+const thinkLabel = m => m.phase === 'tool_running' ? '正在调用工具…'
+  : m.phase === 'composing' ? '正在整理结果…'
+    : '正在思考…'
+
+const flowState = m => {  if (m.phase === 'failed') return 'failed'
   if (m.phase === 'interrupted') return 'stopped'
   if (m.phase === 'completed') return 'ok'
   if (isLive(m)) return 'running'
@@ -227,6 +245,9 @@ const flowSummary = m => {
 }
 
 const toggleFlow = m => { m.flowOpen = !m.flowOpen; m.flowTouched = true }
+/* 服务端重生成会截断该轮之后的全部消息；因此只有最后一条才给入口。
+   用对象身份而不是 id：刚生成的那一条要等刷新后才有数据库 id。 */
+const isLastMessage = m => m === messages.value[messages.value.length - 1]
 
 /* ---------- 轻量 Markdown：先转义再处理常见块级/行内语法，不引入第三方库 ---------- */
 const escapeHtml = s => String(s).replace(/[&<>"']/g,
@@ -318,22 +339,32 @@ const abortPendingTools = reply => {
     if (t.ok === null) { t.ok = false; t.aborted = true; t.ms = 0 }
   }
 }
-const send = async () => {
+const send = async (regenId = 0) => {
+  const regen = Number(regenId) || 0
   const text = input.value.trim()
-  if (!text || sending.value) return
+  if (sending.value) return
+  if (!regen && !text) return
   if (!current.value) await create()
   if (!current.value) return
   sending.value = true
+  // 请求会话开始：期间到达的主动通知只入队，不得抢走 thinking/responding
+  assistant.beginRequest()
   assistant.listening()
   note.value = ''
   userScrolledUp = false
-  input.value = ''
-  autosize()
-  messages.value.push({ role: 'user', content: text })
+  if (regen) {
+    // 重新生成：截断到目标消息（含）之前，原地换一条新的；**不新增用户消息**
+    const at = messages.value.findIndex(x => x.id === regen)
+    if (at >= 0) messages.value.splice(at)
+  } else {
+    input.value = ''
+    autosize()
+    messages.value.push({ role: 'user', content: text })
+  }
   const reply = {
     role: 'assistant', content: '', tools: [], actions: [],
     phase: 'thinking', startedAt: Date.now(), endedAt: 0,
-    flowOpen: true, flowTouched: false,
+    flowOpen: true, flowTouched: false, origin: '', memories: [],
   }
   messages.value.push(reply)
   ensureTicker()
@@ -344,7 +375,9 @@ const send = async () => {
     const res = await fetch('/api/space/ai/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (sessionStorage.getItem('admin-access') || '') },
-      body: JSON.stringify({ conversation_id: current.value.id, content: text }),
+      body: JSON.stringify(regen
+        ? { conversation_id: current.value.id, regenerate_message_id: regen }
+        : { conversation_id: current.value.id, content: text }),
       signal: controller.signal,
     })
     if (!res.ok) {
@@ -440,19 +473,83 @@ const send = async () => {
   } finally {
     controller = null
     sending.value = false
+    // 请求会话结束：此刻才允许排队中的主动通知升为 notification
+    assistant.endRequest()
     reply.endedAt = reply.endedAt || Date.now()
     // 本轮结束：用户没手动展开过就自动收起阶段序列，避免长会话里堆一屏过程
     if (!reply.flowTouched) reply.flowOpen = false
     await loadConvs()
+    if (regen && current.value) {
+      // 服务端在响应结束时才落库助手消息，等一拍再拉历史，否则会拉到旧快照
+      await new Promise(r => setTimeout(r, 150))
+      await open(current.value)
+    }
     // 生成完成后仍应停在最新内容处；focus 用 preventScroll 避免浏览器跳滚
     userScrolledUp = false
     await scroll(true)
     taEl.value?.focus({ preventScroll: true })
+    flushAfterRequest()
+    if (!regen && text) {
+      try {
+        const picked = await extractMemories(text)
+        if (picked.length) reply.memories = picked
+      } catch { /* 记忆是锦上添花，失败静默 */ }
+    }
   }
 }
 const stop = () => controller?.abort()
 
-onMounted(loadConvs)
+/** 点「重新生成」：把这条助手消息交给后端重做（不发新用户消息）。 */
+/* ---------- 记忆候选（模型提、用户点确认才生效） ---------- */
+const MEMORY_KIND = { nickname: '称呼', style: '交流风格', plan_pref: '做事偏好', note: '其他' }
+
+const extractMemories = async text => {
+  if (!text) return []
+  // 服务端有"记忆意图关键词"闸门：没命中时一次模型调用都不会发，
+  // 所以这里可以每次都问，不必在前端维护第二份关键词表。
+  const r = await api('/api/assistant/memories/candidates', {
+    method: 'POST', body: JSON.stringify({ text }),
+  })
+  if (!r.ok) return []
+  return (r.data.items || []).map(x => ({ ...x }))
+}
+
+const decideMemory = async (item, action) => {
+  const r = await api(`/api/assistant/memories/${item.id}/${action}`, { method: 'POST' })
+  if (r.ok && r.data.memory) item.status = r.data.memory.status
+}
+const confirmMemory = it => decideMemory(it, 'confirm')
+const rejectMemory = it => decideMemory(it, 'reject')
+
+const regenerate = m => {
+  if (!m || !m.id || sending.value) return
+  if (m.origin === 'proactive') return          // 主动消息没有这个入口
+  send(m.id)
+}
+
+/* ---------- AI 中心内：把待注入的主动消息写进当前对话 ---------- */
+const drainProactive = async () => {
+  if (!current.value) return
+  const items = takePending()
+  if (!items.length) return
+  let done = 0
+  for (const it of items) {
+    const r = await api(`/api/space/ai/conversations/${current.value.id}/proactive`, {
+      method: 'POST', body: JSON.stringify({ event_id: it.id }),
+    })
+    if (r.ok) done += 1
+  }
+  markInjected(done)
+  if (done) await open(current.value)
+}
+
+onMounted(async () => {
+  await loadConvs()
+  await drainProactive()
+  // 进页面立刻补拉一次：用户刚做完事/刚进来，正是"该说话"的真实时机
+  pollOnce().catch(() => {})
+  await drainProactive()
+})
 onBeforeUnmount(() => {
   controller?.abort()
   if (ticker) { clearInterval(ticker); ticker = null }
@@ -467,25 +564,28 @@ onBeforeUnmount(() => {
         <div class="conv-head">
           <template v-if="!collapsed">
             <h2>AI 对话</h2>
-            <button type="button" class="icon-btn" title="收起历史" @click="collapsed = true; drawer = false">‹</button>
+            <GlassIconButton class="conv-collapse" title="收起历史" aria-label="收起历史"
+                             :size="26" :radius="8" @click="collapsed = true; drawer = false">‹</GlassIconButton>
           </template>
-          <button v-else type="button" class="icon-btn" title="展开历史" @click="collapsed = false">›</button>
+          <GlassIconButton v-else class="conv-expand" title="展开历史" aria-label="展开历史"
+                           :size="26" :radius="8" @click="collapsed = false">›</GlassIconButton>
         </div>
 
         <template v-if="!collapsed">
-          <button type="button" class="new-conv" @click="create">
+          <GlassButton class="new-conv" :height="34" @click="create">
             <span class="plus">＋</span> 新建对话
-          </button>
+          </GlassButton>
           <div class="conv-list">
             <div v-for="g in groupedConvs" :key="g.label" class="conv-group">
               <p class="conv-group-label">{{ g.label }}</p>
               <div v-for="c in g.items" :key="c.id" class="conv-row">
-                <button type="button" class="conv-item"
+                <button type="button" class="conv-item" data-plain
                         :class="{ on: current && current.id === c.id }" @click="open(c)">
                   <span class="conv-title">{{ c.title || '未命名' }}</span>
                   <span class="conv-time">{{ (c.updated_at || '').slice(5, 16).replace('T', ' ') }}</span>
                 </button>
-                <button type="button" class="conv-del" title="删除对话" aria-label="删除对话" @click="remove(c)">×</button>
+                <GlassIconButton class="conv-del" plain :size="20" :radius="6" title="删除对话"
+                                 aria-label="删除对话" @click="remove(c)">×</GlassIconButton>
               </div>
             </div>
             <p v-if="!convs.length" class="conv-empty">还没有对话</p>
@@ -497,7 +597,8 @@ onBeforeUnmount(() => {
       <!-- 对话主体 -->
       <section class="chat-panel">
         <div class="chat-bar">
-          <button type="button" class="g-btn--sm drawer-btn" @click="drawer = !drawer">历史</button>
+          <GlassButton class="drawer-btn" plain :width="56" :height="28" :radius="9"
+                       @click="drawer = !drawer">历史</GlassButton>
           <span class="chat-title">{{ current ? (current.title || '未命名') : 'AI 对话' }}</span>
           <div class="chat-bar-ops">
             <button type="button" class="bar-btn" :class="{ on: panel === 'report' }"
@@ -521,8 +622,9 @@ onBeforeUnmount(() => {
 
             <div v-for="(m, i) in messages" :key="i" class="ai-msg" :class="m.role">
               <div class="ai-body">
-                <!-- 执行过程：阶段序列（只呈现真实状态，可折叠） -->
-                <div v-if="m.role === 'assistant'" class="ai-flow" :class="flowState(m)">
+                <!-- 执行过程：只有真正调用过工具才显示，普通文字回复不挂这个空壳 -->
+                <div v-if="m.role === 'assistant' && m.origin !== 'proactive' && m.tools && m.tools.length"
+                     class="ai-flow" :class="flowState(m)">
                   <button type="button" class="flow-head" @click="toggleFlow(m)">
                     <span class="flow-dot" aria-hidden="true"></span>
                     <span class="flow-text">{{ flowSummary(m) }}</span>
@@ -535,6 +637,16 @@ onBeforeUnmount(() => {
                       <span v-if="s.note" class="flow-note">{{ s.note }}</span>
                     </li>
                   </ol>
+                </div>
+
+                <!-- 思考中：模型吐出第一个字符前，必须有一个可见的进行中状态，
+                     否则等首 token 的那几秒里消息区是完全静止的。
+                     已有工具卡时由卡片的转圈负责（避免一个动作出现三次提示），
+                     但「整理结果」阶段没有工具卡在动，所以补在这里。 -->
+                <div v-if="isLive(m) && !m.content && (!(m.tools && m.tools.length) || m.phase === 'composing')"
+                     class="ai-think" role="status" aria-live="polite">
+                  <span class="think-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+                  <span class="think-text">{{ thinkLabel(m) }}</span>
                 </div>
 
                 <!-- 工具状态卡：名称 + 一行摘要，展开看参数与结果 -->
@@ -568,6 +680,7 @@ onBeforeUnmount(() => {
                   </li>
                 </ul>
 
+                <span v-if="m.origin === 'proactive'" class="origin-tag">主动</span>
                 <div v-if="m.content" class="bubble" :class="m.role === 'user' ? 'user-bubble' : 'ai-bubble'"
                      :data-streaming="m.phase === 'streaming' ? '1' : undefined"
                      v-html="md(m.content)"></div>
@@ -578,6 +691,25 @@ onBeforeUnmount(() => {
                   <router-link v-if="m.errorCfg" class="error-link" to="/space/ai/config">
                     去「AI 模型配置」检查 →
                   </router-link>
+                </div>
+
+                <!-- 记忆候选：与写操作确认卡视觉同族，但**不走**写入确认状态机 -->
+                <div v-if="m.memories && m.memories.length" class="mem-card">
+                  <p class="mem-head">要不要记住这些？确认后我才会用</p>
+                  <ul class="mem-list">
+                    <li v-for="it in m.memories" :key="it.id" :class="'is-' + it.status">
+                      <span class="mem-kind">{{ MEMORY_KIND[it.kind] || it.kind }}</span>
+                      <span class="mem-text">{{ it.content }}</span>
+                      <span v-if="it.status === 'active'" class="mem-state">已记住</span>
+                      <span v-else-if="it.status === 'rejected'" class="mem-state">已忽略</span>
+                      <template v-else>
+                        <GlassButton class="mem-ok" :width="52" :height="26" :radius="9"
+                                     @click="confirmMemory(it)">记住</GlassButton>
+                        <GlassButton class="mem-no" plain :width="52" :height="26" :radius="9"
+                                     @click="rejectMemory(it)">忽略</GlassButton>
+                      </template>
+                    </li>
+                  </ul>
                 </div>
 
                 <!-- 两阶段确认卡 -->
@@ -600,8 +732,10 @@ onBeforeUnmount(() => {
                   </ul>
                   <p v-if="summaryText(a)" class="action-count">{{ summaryText(a) }}</p>
                   <div v-if="a.status === 'pending'" class="action-ops">
-                    <button type="button" class="g-btn--sm g-btn--primary" @click="confirmAction(a)">确认执行</button>
-                    <button type="button" class="g-btn--sm" @click="cancelAction(a)">取消</button>
+                    <GlassButton class="act-ok" plain :width="80" :height="28" :radius="9"
+                                 @click="confirmAction(a)">确认执行</GlassButton>
+                    <GlassButton class="act-no" plain :width="56" :height="28" :radius="9"
+                                 @click="cancelAction(a)">取消</GlassButton>
                     <span class="action-ttl">有效期 {{ fmtLeft(actionLeft(a)) }}</span>
                   </div>
                   <p v-else class="action-state">
@@ -613,8 +747,10 @@ onBeforeUnmount(() => {
                   </p>
                 </div>
 
-                <p v-if="m.phase === 'completed' && m.ms" class="ai-meta">
-                  本次回复耗时 {{ fmtMs(m.ms) }}<template v-if="m.tools && m.tools.length"> · {{ m.tools.length }} 次工具调用</template>
+                <p v-if="m.phase === 'completed' && (m.ms || (m.role === 'assistant' && m.content))" class="ai-meta">
+                  <template v-if="m.ms">本次回复耗时 {{ fmtMs(m.ms) }}<template v-if="m.tools && m.tools.length"> · {{ m.tools.length }} 次工具调用</template></template>
+                  <button v-if="m.role === 'assistant' && m.origin !== 'proactive' && m.content && isLastMessage(m)"
+                          type="button" class="regen-link" :disabled="sending" @click="regenerate(m)">重新生成</button>
                 </p>
               </div>
             </div>
@@ -623,13 +759,19 @@ onBeforeUnmount(() => {
 
         <!-- 输入区固定在底部 -->
         <div class="composer-wrap">
+          <div v-if="messages.length" class="qa-bar">
+            <button v-for="a in QUICK_ACTIONS" :key="a.key" type="button" class="qa"
+                    :disabled="sending" @click="runQuick(a)">{{ a.label }}</button>
+          </div>
           <form class="composer" @submit.prevent="send">
             <textarea ref="taEl" v-model="input" rows="1" placeholder="输入消息，回车发送…"
                       :disabled="sending" @input="autosize" @keydown="e => {
                         if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() }
                       }"></textarea>
-            <button v-if="sending" type="button" class="send-btn stop" title="停止生成" @click="stop">停止</button>
-            <button v-else type="submit" class="send-btn" :disabled="!input.trim()">发送</button>
+            <GlassButton v-if="sending" class="send-go" plain :width="64" :height="34" :radius="10"
+                         title="停止生成" @click="stop">停止</GlassButton>
+            <GlassButton v-else type="submit" class="send-go" :width="64" :height="34" :radius="10"
+                         :disabled="!input.trim()">发送</GlassButton>
           </form>
           <p class="composer-hint">Enter 发送 · Shift + Enter 换行</p>
         </div>
@@ -644,7 +786,13 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.ai-page { height: calc(100vh - 97px); min-height: 520px; background: var(--ai-bg); }
+/* 不铺实色底：与网站管理/待办/云盘共用 body 背景与环境光斑，
+   否则玻璃卡片背后是一块纯色，模糊出来的还是纯色，看起来像实心白板 */
+.ai-page { height: calc(100vh - 97px); min-height: 520px; background: transparent; }
+/* 桌面端改为吃掉内容区剩余高度（见 ai-center.css），不再写死外壳高度 */
+@media (min-width: 761px) {
+  .ai-page { height: auto; flex: 1 1 auto; min-height: 0; }
+}
 .ai-page-inner {
   width: 100%; margin: 0; padding: 16px 20px;
   display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 14px;
@@ -654,9 +802,12 @@ onBeforeUnmount(() => {
 .ai-page-inner.is-collapsed { grid-template-columns: 56px minmax(0, 1fr); }
 
 /* ---------- 历史栏 ---------- */
+/* 两栏外壳与全站 .card 同一套玻璃：半透明底 + 背景模糊 + rim 高光 + 柔和外阴影。
+   原先是不透明 --ai-card，在玻璃外壳里读起来像一块实心白板，深色下也不跟随主题。 */
+/* 会话列表：透明，不做卡片底/描边/阴影——直接浮在页面上，与"简约"一致 */
 .conv-panel {
   min-height: 0; display: flex; flex-direction: column;
-  background: var(--ai-card); border: 1px solid var(--ai-border);
+  background: transparent; border: none;
   border-radius: var(--ai-r-lg); overflow: hidden;
 }
 .conv-head {
@@ -664,18 +815,14 @@ onBeforeUnmount(() => {
   border-bottom: 1px solid var(--ai-border);
 }
 .conv-head h2 { margin: 0; font-size: 13.5px; font-weight: 600; color: var(--ai-text); }
-.icon-btn {
-  width: 26px; height: 26px; border-radius: var(--ai-r-sm); border: 1px solid transparent;
-  background: none; color: var(--ai-muted); font-size: 17px; line-height: 1; cursor: pointer;
-}
-.icon-btn:hover { background: var(--ai-bg); border-color: var(--ai-border); }
+/* vue-bits 迁移（2026-12-08）：收起/展开改 GlassIconButton，旧 icon-btn 配方作废；
+   字形颜色走 --gl-ink（.gl-ib 自带 color），字形大小走包裹层 font-size（.gl-ib font: inherit） */
+.conv-collapse, .conv-expand { --gl-ink: var(--ai-muted); font-size: 17px; line-height: 1; }
+.conv-collapse:hover, .conv-expand:hover { --gl-ink: var(--ai-accent); }
 .is-collapsed .conv-head { justify-content: center; padding: 0; }
-.new-conv {
-  margin: 12px 12px 8px; padding: 8px 12px;
-  border: 1px solid var(--ai-border); border-radius: var(--ai-r-sm);
-  background: #fff; color: var(--ai-text); font-size: 12.5px; cursor: pointer;
-}
-.new-conv:hover { border-color: var(--ai-accent); color: var(--ai-accent); }
+/* 迁移后玻璃外观由 GlassButton 承担，这里只保留外边距 */
+.new-conv { margin: 12px 12px 8px; }
+.new-conv :deep(.gs-btn) { color: #dbe7ff; font-weight: 500; }
 .plus { font-size: 14px; margin-right: 4px; }
 .conv-list { flex: 1; overflow-y: auto; padding: 4px 8px 12px; }
 .conv-group-label {
@@ -683,26 +830,34 @@ onBeforeUnmount(() => {
   color: var(--ai-muted); font-weight: 600;
 }
 .conv-row { position: relative; }
+.conv-row + .conv-row { margin-top: 2px; }
 .conv-item {
-  width: 100%; display: flex; flex-direction: column; gap: 2px;
-  padding: 9px 26px 9px 10px; border: 0; border-radius: var(--ai-r-sm); background: none;
+  width: 100%; display: flex; flex-direction: column; gap: 3px;
+  /* glass.css 的全局 button 是 inline-flex + 居中，这里必须显式回到左对齐，
+     否则短标题会被居中，长标题铺满——同一列表里两种对齐，看着像排版错乱 */
+  align-items: stretch; justify-content: flex-start;
+  padding: 8px 26px 8px 10px; border: 0; border-radius: var(--ai-r-sm); background: none;
   text-align: left; cursor: pointer; transition: background .14s;
+  /* 抵消全局 button 的玻璃 rim：列表项是"文字条目"，不该每个都套一圈描边 */
+  box-shadow: none;
+  -webkit-backdrop-filter: none; backdrop-filter: none;
 }
-.conv-item:hover { background: var(--ai-bg); }
+.conv-item:hover { background: var(--gbtn-bg-soft); }
 .conv-item.on { background: var(--ai-accent-soft); }
 .conv-item.on .conv-title { color: var(--ai-accent); font-weight: 600; }
 .conv-title {
-  font-size: 12.5px; color: var(--ai-text); overflow: hidden;
+  font-size: 13px; line-height: 1.4; color: var(--ai-text); overflow: hidden;
   text-overflow: ellipsis; white-space: nowrap; max-width: 100%;
 }
-.conv-time { font-size: 10.5px; color: var(--ai-muted); }
+.conv-time { font-size: 10.5px; color: var(--ai-muted); font-variant-numeric: tabular-nums; }
+/* vue-bits 迁移（2026-12-08）：conv-del 改 GlassIconButton plain 20×20；
+   包裹层只留定位与悬停显隐，玻璃外观与字形颜色由组件承担（--gl-ink） */
 .conv-del {
   position: absolute; right: 6px; top: 50%; transform: translateY(-50%);
-  width: 20px; height: 20px; border: 0; border-radius: 6px; background: none;
-  color: var(--ai-muted); font-size: 14px; line-height: 1; cursor: pointer; opacity: 0;
+  --gl-ink: var(--ai-muted); font-size: 14px; line-height: 1; opacity: 0;
 }
 .conv-row:hover .conv-del { opacity: 1; }
-.conv-del:hover { background: #FFF1F0; color: var(--ai-danger); }
+.conv-del:hover { --gl-ink: var(--ai-danger); }
 .conv-empty { padding: 8px 10px; font-size: 12px; color: var(--ai-muted); }
 .drawer-mask { display: none; }
 
@@ -710,23 +865,30 @@ onBeforeUnmount(() => {
 .chat-panel {
   position: relative;
   min-height: 0; display: flex; flex-direction: column;
-  background: var(--ai-card); border: 1px solid var(--ai-border);
+  background: transparent; border: none;
   border-radius: var(--ai-r-lg); overflow: hidden;
 }
 .chat-bar {
   display: flex; align-items: center; gap: 10px;
-  padding: 8px 14px; border-bottom: 1px solid var(--ai-border);
+  /* 与左侧 .conv-head 同高，两栏的页头基线才对得上 */
+  min-height: 48px; padding: 0 14px; border-bottom: 1px solid var(--ai-border);
 }
 .drawer-btn { display: none; }
 .chat-bar-ops { margin-left: auto; display: flex; gap: 6px; }
 .bar-btn {
-  padding: 4px 11px; border: 1px solid var(--ai-border); border-radius: 999px;
-  background: #fff; color: var(--ai-muted); font-size: 11.5px; cursor: pointer;
-  transition: border-color .15s, color .15s, background .15s;
+  display: inline-flex; align-items: center; height: 28px;
+  padding: 0 12px; border: none; border-radius: var(--ai-r-sm);
+  background: var(--gbtn-bg); color: var(--ai-muted); font-size: 12px; cursor: pointer;
+  box-shadow: var(--gbtn-rim);
+  -webkit-backdrop-filter: var(--gbtn-blur); backdrop-filter: var(--gbtn-blur);
+  transition: color .15s, background .15s;
 }
-.bar-btn:hover { border-color: var(--ai-accent); color: var(--ai-accent); }
-.bar-btn.on { border-color: var(--ai-accent); color: var(--ai-accent); background: var(--ai-accent-soft); }
-.chat-title { font-size: 12.5px; color: var(--ai-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bar-btn:hover { background: var(--gbtn-bg-hover); color: var(--ai-text); }
+.bar-btn.on { background: var(--gbtn-tint-accent); color: var(--ai-accent); }
+.chat-title {
+  font-size: 13.5px; font-weight: 600; color: var(--ai-text);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 .chat-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 26px 0 16px; }
 .chat-thread {
   max-width: 820px; margin: 0 auto; padding: 4px 28px 8px;
@@ -734,27 +896,35 @@ onBeforeUnmount(() => {
 }
 
 /* 欢迎态 */
-.chat-welcome { margin: 12vh auto 0; max-width: 560px; text-align: center; padding: 0 8px; }
+.chat-welcome { margin: clamp(24px, 8vh, 96px) auto 0; max-width: 560px; text-align: center; padding: 0 8px; }
 .chat-welcome h3 { margin: 0 0 8px; font-size: 19px; font-weight: 600; color: var(--ai-text); }
 .chat-welcome p { margin: 0 0 20px; font-size: 13px; color: var(--ai-muted); }
 .sug-list { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
 .sug {
-  padding: 8px 14px; border: 1px solid var(--ai-border); border-radius: 999px;
-  background: #fff; color: var(--ai-text); font-size: 12.5px; cursor: pointer;
-  transition: border-color .15s, color .15s, background .15s;
+  padding: 8px 14px; border: none; border-radius: 999px;
+  background: var(--gbtn-bg); color: var(--ai-text); font-size: 12.5px; cursor: pointer;
+  box-shadow: var(--gbtn-rim), var(--gbtn-shadow);
+  -webkit-backdrop-filter: var(--gbtn-blur); backdrop-filter: var(--gbtn-blur);
+  transition: color .15s, background .15s;
 }
-.sug:hover { border-color: var(--ai-accent); color: var(--ai-accent); background: var(--ai-accent-soft); }
+.sug:hover { background: var(--gbtn-bg-hover); color: var(--ai-accent); }
 .sug:disabled { opacity: .5; cursor: not-allowed; }
 
 .ai-msg { display: flex; }
 .ai-msg.user { justify-content: flex-end; }
 .ai-body { min-width: 0; max-width: min(760px, 100%); display: flex; flex-direction: column; gap: 8px; }
-.ai-msg.user .ai-body { align-items: flex-end; }
+/* 用户气泡不占满整行：长文本时保持右侧对齐的"对话感"，
+   与助手侧通栏正文形成明确区分，而不是两边都撑到同宽 */
+.ai-msg.user .ai-body { align-items: flex-end; max-width: min(78%, 640px); }
 
 .bubble { font-size: 14px; line-height: 1.78; word-break: break-word; }
+/* 用户气泡：玻璃底 + hairline 边，与助手侧靠"位置"区分，
+   不再给它单独的灰蓝实色 —— 同一套材质才像同一个产品（深色下也能自动跟随）。 */
 .user-bubble {
-  padding: 9px 14px; background: #EDF1F7; color: #20242C;
-  border: 1px solid #E2E7F0;
+  padding: 9px 14px; background: var(--gbtn-bg); color: var(--ai-text);
+  border: 1px solid var(--hairline);
+  box-shadow: var(--gbtn-shadow);
+  -webkit-backdrop-filter: var(--gbtn-blur); backdrop-filter: var(--gbtn-blur);
   border-radius: 12px 12px 4px 12px;
   white-space: pre-wrap;
 }
@@ -774,20 +944,22 @@ onBeforeUnmount(() => {
 .ai-bubble :deep(ul) { margin: 6px 0 10px; padding-left: 20px; }
 .ai-bubble :deep(li) { margin: 3px 0; }
 .ai-bubble :deep(code) {
-  padding: 2px 6px; border-radius: 5px; background: #F2F3F5;
+  padding: 2px 6px; border-radius: 5px;
+  /* 用 ink 的透明叠加代替固定灰：浅色下压暗、深色下提亮，一套值两套主题都成立 */
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
   font-family: ui-monospace, Menlo, monospace; font-size: 12.5px;
 }
 .ai-bubble :deep(pre) {
-  margin: 10px 0; padding: 12px 14px; border: 1px solid var(--ai-border);
-  border-radius: var(--ai-r-sm); background: #FAFBFC; overflow-x: auto;
+  margin: 10px 0; padding: 12px 14px; border: 1px solid var(--hairline);
+  border-radius: var(--ai-r-sm); background: color-mix(in srgb, var(--ink) 4%, transparent); overflow-x: auto;
 }
 .ai-bubble :deep(pre code) { padding: 0; background: none; }
 
-/* 执行过程：阶段序列（折叠时只占一行） */
+/* 执行过程：阶段序列（折叠时只占一行）；去边框，只留极淡底 */
 .ai-flow {
   width: fit-content; max-width: 100%;
-  border: 1px solid var(--ai-border); border-radius: var(--ai-r-sm);
-  background: #FAFBFC; overflow: hidden;
+  border: none; border-radius: var(--ai-r-sm);
+  background: color-mix(in srgb, var(--ink) 3%, transparent); overflow: hidden;
 }
 .flow-head {
   display: inline-flex; align-items: center; gap: 7px; width: 100%;
@@ -804,6 +976,27 @@ onBeforeUnmount(() => {
 .ai-flow.failed .flow-dot { background: var(--ai-danger); }
 .ai-flow.stopped .flow-dot { background: var(--ai-warn); }
 @keyframes dot-pulse { 0%, 100% { opacity: .35; transform: scale(.85) } 50% { opacity: 1; transform: scale(1) } }
+/* 思考中：三点依次起伏 + 文案轻微呼吸。仅用透明度与位移，
+   不加发光/渐变/旋转环——那类效果最像"装饰性 AI 感"，与全站克制动效不一致 */
+.ai-think {
+  display: inline-flex; align-items: center; gap: 9px;
+  padding: 3px 2px 3px 0;
+  color: var(--ai-muted); font-size: 12.5px;
+}
+.think-dots { display: inline-flex; align-items: center; gap: 4px; height: 14px; }
+.think-dots i {
+  width: 5px; height: 5px; border-radius: 50%;
+  background: var(--ai-accent); opacity: .45;
+  animation: think-bounce 1.15s ease-in-out infinite;
+}
+.think-dots i:nth-child(2) { animation-delay: .16s; }
+.think-dots i:nth-child(3) { animation-delay: .32s; }
+.think-text { animation: think-breathe 1.8s ease-in-out infinite; }
+@keyframes think-bounce {
+  0%, 60%, 100% { transform: translateY(0); opacity: .4; }
+  30% { transform: translateY(-4px); opacity: 1; }
+}
+@keyframes think-breathe { 0%, 100% { opacity: .62 } 50% { opacity: 1 } }
 .flow-caret { margin-left: auto; transition: transform .15s; }
 .flow-caret.open { transform: rotate(90deg); }
 .flow-list {
@@ -817,7 +1010,7 @@ onBeforeUnmount(() => {
 }
 .flow-pip {
   width: 5px; height: 5px; border-radius: 50%; flex: none;
-  background: var(--ai-border); box-shadow: 0 0 0 2px #fff;
+  background: var(--ai-border); box-shadow: 0 0 0 2px var(--ai-card);
 }
 .flow-list li.done .flow-pip { background: var(--ai-muted); }
 .flow-list li.ok .flow-pip { background: var(--ai-ok); }
@@ -833,12 +1026,18 @@ onBeforeUnmount(() => {
 .ai-trace { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
 .ai-trace li {
   width: fit-content; max-width: 100%;
-  border: 1px solid var(--ai-border); border-radius: var(--ai-r-sm);
-  background: #FAFBFC; color: var(--ai-muted); overflow: hidden;
+  border: 1px solid var(--hairline); border-radius: var(--ai-r-sm);
+  background: color-mix(in srgb, var(--ink) 4%, transparent); color: var(--ai-muted); overflow: hidden;
 }
-.ai-trace li.failed { border-color: #F1C7C8; background: #FFF7F7; }
-.ai-trace li.running { border-color: color-mix(in srgb, var(--ai-accent) 45%, var(--ai-border)); }
-.ai-trace li.waiting { border-color: color-mix(in srgb, var(--ai-warn) 45%, var(--ai-border)); background: #FFFBF2; }
+.ai-trace li.failed {
+  border-color: color-mix(in srgb, var(--danger) 35%, var(--hairline));
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+}
+.ai-trace li.running { border-color: color-mix(in srgb, var(--ai-accent) 45%, var(--hairline)); }
+.ai-trace li.waiting {
+  border-color: color-mix(in srgb, var(--ai-warn) 45%, var(--hairline));
+  background: color-mix(in srgb, var(--ai-warn) 10%, transparent);
+}
 .trace-head {
   display: inline-flex; align-items: center; gap: 7px; width: 100%;
   padding: 5px 10px; border: 0; background: none; cursor: pointer;
@@ -849,14 +1048,14 @@ onBeforeUnmount(() => {
   border: 1.5px solid var(--ai-border); border-top-color: var(--ai-accent);
 }
 .ai-trace li.running .trace-spin { animation: spin .8s linear infinite; }
-.ai-trace li.ok .trace-spin { border-color: var(--ai-ok); background: var(--ai-ok); box-shadow: inset 0 0 0 2px #fff; }
-.ai-trace li.failed .trace-spin { border-color: var(--ai-danger); background: var(--ai-danger); box-shadow: inset 0 0 0 2px #fff; }
+.ai-trace li.ok .trace-spin { border-color: var(--ai-ok); background: var(--ai-ok); box-shadow: inset 0 0 0 2px var(--ai-card); }
+.ai-trace li.failed .trace-spin { border-color: var(--ai-danger); background: var(--ai-danger); box-shadow: inset 0 0 0 2px var(--ai-card); }
 @keyframes spin { to { transform: rotate(360deg) } }
 .trace-name { color: var(--ai-text); font-weight: 500; font-family: ui-monospace, Menlo, monospace; }
 .trace-state { color: var(--ai-muted); }
 .ai-trace li.running .trace-state { color: var(--ai-accent); }
 .ai-trace li.waiting .trace-state { color: var(--ai-warn); }
-.ai-trace li.waiting .trace-spin { border-color: var(--ai-warn); box-shadow: inset 0 0 0 2px #fff; }
+.ai-trace li.waiting .trace-spin { border-color: var(--ai-warn); box-shadow: inset 0 0 0 2px var(--ai-card); }
 .ai-trace li.failed .trace-state { color: var(--ai-danger); }
 .trace-caret { margin-left: auto; transition: transform .15s; color: var(--ai-muted); }
 .trace-caret.open { transform: rotate(90deg); }
@@ -880,8 +1079,10 @@ onBeforeUnmount(() => {
   font-size: 12px; color: var(--ai-muted); white-space: pre-wrap;
 }
 .ai-error {
-  padding: 10px 12px; border: 1px solid #F1C7C8; border-radius: var(--ai-r-sm);
-  background: #FFF7F7; color: var(--ai-danger); font-size: 12.5px; line-height: 1.6;
+  padding: 10px 12px; border-radius: var(--ai-r-sm);
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, var(--hairline));
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  color: var(--ai-danger); font-size: 12.5px; line-height: 1.6;
   word-break: break-word;
 }
 .error-link { margin-left: 6px; color: inherit; }
@@ -889,39 +1090,111 @@ onBeforeUnmount(() => {
 
 /* 确认卡 */
 .ai-action {
-  margin-top: 4px; padding: 12px 14px; border: 1px solid var(--ai-border);
-  border-radius: var(--ai-r-md); background: #fff; box-shadow: var(--ai-shadow);
+  margin-top: 4px; padding: 12px 14px; border: 1px solid var(--hairline);
+  border-radius: var(--ai-r-md); background: var(--gbtn-bg);
+  box-shadow: var(--gbtn-rim), var(--gbtn-shadow);
+  -webkit-backdrop-filter: var(--gbtn-blur); backdrop-filter: var(--gbtn-blur);
 }
-.ai-action.pending { border-color: color-mix(in srgb, var(--ai-accent) 55%, var(--ai-border)); }
-.ai-action.done { border-color: color-mix(in srgb, var(--ai-ok) 45%, var(--ai-border)); }
-.ai-action.failed { border-color: #F1C7C8; }
+.ai-action.pending { border-color: color-mix(in srgb, var(--ai-accent) 55%, var(--hairline)); }
+.ai-action.done { border-color: color-mix(in srgb, var(--ai-ok) 45%, var(--hairline)); }
+.ai-action.failed { border-color: color-mix(in srgb, var(--danger) 35%, var(--hairline)); }
 .ai-action.expired, .ai-action.cancelled { opacity: .78; }
 .action-head { margin: 0 0 6px; font-size: 12px; font-weight: 600; color: var(--ai-muted); }
 .action-msg { margin: 0 0 8px; font-size: 13px; color: var(--ai-text); }
 .action-ops-list { list-style: none; margin: 0 0 6px; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .action-ops-list li { font-size: 12.5px; color: var(--ai-text); }
 .action-ops-list b { font-weight: 600; }
-.op-phase { margin-top: 6px; padding: 6px 10px; background: var(--ai-bg); border-radius: var(--ai-r-sm); }
+.op-phase { margin-top: 6px; padding: 6px 10px; background: color-mix(in srgb, var(--ink) 4%, transparent); border-radius: var(--ai-r-sm); }
 .op-phase b { color: var(--ai-accent); }
 .op-sub { display: block; font-size: 11px; color: var(--ai-muted); margin-top: 2px; }
 .op-tag {
   margin-left: 6px; padding: 1px 7px; border: 1px solid var(--ai-border);
-  border-radius: 999px; font-size: 10.5px; color: var(--ai-muted); background: var(--ai-bg);
+  border-radius: 999px; font-size: 10.5px; color: var(--ai-muted);
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
 }
-.op-tag--normal { color: #6B7280; background: #F3F4F6; border-color: #E5E7EB; }
-.op-tag--important { color: #2563EB; background: #EFF6FF; border-color: #BFDBFE; }
-.op-tag--urgent { color: #DC2626; background: #FEF2F2; border-color: #FECACA; }
+/* 三级优先级与全站 glass.css 的 .g-tag.p-* 用同一套 token：
+   普通=中性灰(ink-3) / 重要=蓝(accent) / 紧急=红(danger)。
+   底色直接复用 --gbtn-tint-accent / --gbtn-tint-danger（浅色 12%/10%、深色 22%/18%，
+   即全站已调好的两套透明度），边框按 40% 与 hairline 混合，深浅主题都不用手写值。 */
+.op-tag--normal {
+  color: var(--ink-3);
+  background: var(--gbtn-bg);
+  border-color: var(--hairline);
+}
+.op-tag--important {
+  color: var(--accent);
+  background: var(--gbtn-tint-accent);
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--hairline));
+}
+.op-tag--urgent {
+  color: var(--danger);
+  background: var(--gbtn-tint-danger);
+  border-color: color-mix(in srgb, var(--danger) 40%, var(--hairline));
+}
 .action-count { margin: 0 0 8px; font-size: 11.5px; color: var(--ai-muted); }
 .action-ops { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
 .action-ttl { font-size: 11px; color: var(--ai-muted); }
 .action-state { margin: 6px 0 0; font-size: 12px; color: var(--ai-muted); word-break: break-word; }
 
+/* 主动消息标记：一个标签就够，不重做气泡样式 */
+.origin-tag {
+  align-self: flex-start;
+  padding: 1px 8px; border-radius: 999px; font-size: 10.5px;
+  color: var(--accent); background: var(--gbtn-tint-accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--hairline));
+}
+
+/* 重新生成：并进"耗时"一行，做成低调的内联链接，不单独占一行按钮 */
+.regen-link {
+  margin-left: 8px; padding: 0; border: none;
+  background: none; color: var(--ai-muted); font-size: 11px; cursor: pointer;
+}
+.regen-link:hover { color: var(--accent); text-decoration: underline; }
+.regen-link:disabled { opacity: .5; cursor: not-allowed; }
+
+/* 记忆候选卡：与写操作确认卡同一视觉语言（.ai-action 的玻璃+边框），
+   但它是"要不要记住"的偏好确认，不是写入确认，所以**不复用**那套状态机 */
+.mem-card {
+  margin-top: 4px; padding: 10px 12px;
+  border: 1px solid var(--hairline); border-radius: var(--ai-r-md);
+  background: var(--gbtn-bg); box-shadow: var(--gbtn-rim);
+}
+.mem-head { margin: 0 0 8px; font-size: 11.5px; color: var(--ai-muted); }
+.mem-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.mem-list li { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; font-size: 12.5px; }
+.mem-kind {
+  flex: none; padding: 1px 7px; border-radius: 999px; font-size: 10px;
+  color: var(--ai-accent); background: var(--gbtn-tint-accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--hairline));
+}
+.mem-text { flex: 1; min-width: 0; color: var(--ai-text); word-break: break-word; }
+.mem-state { flex: none; font-size: 10.5px; color: var(--ai-muted); }
+.mem-list li.is-active .mem-text { color: var(--ai-text); }
+.mem-list li.is-rejected { opacity: .6; }
+
 /* ---------- 输入区 ---------- */
-.composer-wrap { border-top: 1px solid var(--ai-border); background: #fff; padding: 12px 28px 10px; }
+/* 快捷操作条：贴在输入框上方；放不下自动换行，不横向滚动（窄面板里横向滚会显得"被裁切"） */
+.qa-bar {
+  max-width: 820px; margin: 0 auto 8px;
+  display: flex; flex-wrap: wrap; gap: 6px;
+}
+.qa {
+  flex: none; padding: 4px 11px; border: none; border-radius: 999px;
+  background: var(--gbtn-bg); color: var(--ai-muted); font-size: 11.5px; cursor: pointer;
+  box-shadow: none;
+  -webkit-backdrop-filter: none; backdrop-filter: none;
+  transition: background .15s, color .15s;
+}
+.qa:hover { background: var(--gbtn-bg-hover); color: var(--ai-text); }
+.qa:disabled { opacity: .5; cursor: not-allowed; }
+/* 输入区内嵌在玻璃面板里，只留一条 hairline 分隔，不再单独铺白底 */
+.composer-wrap { border-top: 1px solid var(--hairline); background: transparent; padding: 12px 28px 10px; }
+/* 浮起玻璃：比周围卡片更"实"一档，看起来像可输入；聚焦时仍用 accent 边 + 3px 焦点环 */
 .composer {
   max-width: 820px; margin: 0 auto; display: flex; align-items: flex-end; gap: 10px;
-  padding: 8px 8px 8px 14px; border: 1px solid var(--ai-border);
-  border-radius: 12px; background: #fff; box-shadow: var(--ai-shadow);
+  padding: 8px 8px 8px 14px; border: 1px solid var(--hairline);
+  border-radius: 12px; background: var(--gbtn-bg-on); box-shadow: var(--gbtn-shadow);
+  -webkit-backdrop-filter: var(--gbtn-blur); backdrop-filter: var(--gbtn-blur);
   transition: border-color .15s, box-shadow .15s;
 }
 .composer:focus-within { border-color: var(--ai-accent); box-shadow: 0 0 0 3px var(--ai-accent-soft); }
@@ -932,12 +1205,14 @@ onBeforeUnmount(() => {
 }
 .send-btn {
   flex: none; min-width: 60px; height: 34px; border: 0; border-radius: 10px;
-  background: var(--ai-accent); color: #fff; font-size: 13px; font-weight: 500; cursor: pointer;
+  background: var(--ai-accent); color: var(--accent-ink); font-size: 13px; font-weight: 500; cursor: pointer;
 }
-.send-btn:hover { background: #3A69D2; }
-.send-btn:disabled { opacity: .45; cursor: not-allowed; }
-.send-btn.stop { background: #fff; color: var(--ai-text); border: 1px solid var(--ai-border); }
-.send-btn.stop:hover { background: var(--ai-bg); }
+/* vue-bits GlassSurface 迁移（2026-12-08）：发送/停止改 GlassButton。
+   类名从 send-btn 改为 send-go：bubble-skin.css:78 的全局 .send-btn:not(.stop)
+   会把 accent 底色刷到包裹层；scoped 只补墨色与禁用态 */
+.send-go { flex: none; }
+.send-go :deep(.gs-btn) { color: #dbe7ff; font-weight: 500; }
+.send-go :deep(.gs-btn:disabled) { opacity: .45; cursor: not-allowed; }
 .composer-hint { max-width: 820px; margin: 6px auto 0; text-align: right; font-size: 10.5px; color: var(--ai-muted); }
 .page-note { padding: 0 20px 16px; font-size: 12px; color: var(--ai-muted); }
 
@@ -951,7 +1226,10 @@ onBeforeUnmount(() => {
   .ai-page-inner, .ai-page-inner.is-collapsed { grid-template-columns: 1fr; padding: 10px; }
   .conv-panel {
     position: fixed; z-index: 60; left: 0; top: 0; bottom: 0; width: 280px;
-    border-radius: 0; border: 0; border-right: 1px solid var(--ai-border);
+    border-radius: 0; border: 0; border-right: 1px solid var(--hairline);
+    /* 贴边的全屏抽屉不留外描边，只保留一层外阴影 */
+    background: var(--glass-bg-strong);
+    box-shadow: var(--gbtn-shadow);
     transform: translateX(-100%); transition: transform .2s ease;
   }
   .conv-panel.open { transform: translateX(0); }
@@ -974,7 +1252,9 @@ onBeforeUnmount(() => {
 /* 动效克制：尊重系统减弱动效偏好 */
 @media (prefers-reduced-motion: reduce) {
   .ai-bubble[data-streaming="1"]::after, .ai-trace li.running .trace-spin,
-  .flow-dot, .flow-list li.running .flow-pip { animation: none; }
+  .flow-dot, .flow-list li.running .flow-pip,
+  .think-dots i, .think-text { animation: none; }
+  .think-dots i { opacity: .8; }
   .conv-panel { transition: none; }
 }
 </style>

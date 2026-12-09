@@ -10,6 +10,28 @@ from datetime import datetime
 MAX_HISTORY = 20          # 历史消息条数上限（沿用既有值）
 MAX_TOTAL_CHARS = 24000   # 历史正文总字符上限（新增，防止长对话撑爆上下文）
 
+# P3.0：回复风格三档。必须**措辞可见地不同**，否则"设置里选了也没用"。
+# 只影响语气与篇幅，不影响事实纪律（下面那些硬规则对所有档位一视同仁）。
+STYLE_RULES = {
+    "concise": "回复风格：简洁克制。先给结论，通常 1-3 句；不寒暄、不复述问题、不加总结段。",
+    "friendly": "回复风格：温和友好。可以先有一句自然的关心或确认，再给结论；"
+                "但不许堆客套话，也不许为了暖场多写无关内容。",
+    "playful": "回复风格：轻松一点。允许一个很轻的俏皮说法或语气词，"
+               "但事实、数字、日期必须一字不差；不要玩梗、不要卖萌。",
+}
+DEFAULT_STYLE = "concise"
+
+# 记忆注入上限（与 assistant.memory 保持同一口径：8 条 / 400 字）
+MAX_MEMORY_ITEMS = 8
+MAX_MEMORY_CHARS = 400
+
+MEMORY_LABEL = {
+    "nickname": "称呼",
+    "style": "交流风格",
+    "plan_pref": "做事偏好",
+    "note": "其他",
+}
+
 
 WRITE_TOOLS = {
     "create_project", "create_todo", "create_project_with_todos",
@@ -18,7 +40,32 @@ WRITE_TOOLS = {
 }
 
 
-def build_system_prompt(tool_names: list[str]) -> str:
+def memory_block(memories: list[dict] | None) -> str:
+    """把 active 记忆拼成一段提示词事实块（≤8 条 / ≤400 字，由调用方先截断）。
+
+    **只注入用户确认过的内容**：pending 候选一律不在这里出现 ——
+    模型提的候选没经过用户点头，把它当"已知事实"回灌等于自问自答。
+    """
+    items = [m for m in (memories or []) if isinstance(m, dict) and (m.get("content") or "").strip()]
+    if not items:
+        return ""
+    used = 0
+    lines: list[str] = []
+    for m in items[:MAX_MEMORY_ITEMS]:
+        content = str(m.get("content")).strip()
+        if used + len(content) > MAX_MEMORY_CHARS:
+            break
+        label = MEMORY_LABEL.get(str(m.get("kind") or ""), "其他")
+        lines.append(f"- {label}：{content}")
+        used += len(content)
+    if not lines:
+        return ""
+    return ("用户明确确认过、可以记住的信息（只用于称呼与表达方式；"
+            "不得据此推断用户性格、情绪或完成情况）：\n" + "\n".join(lines))
+
+
+def build_system_prompt(tool_names: list[str], memories: list[dict] | None = None,
+                        reply_style: str = DEFAULT_STYLE) -> str:
     writes = [n for n in tool_names if n in WRITE_TOOLS]
     reads = [n for n in tool_names if n not in WRITE_TOOLS]
     today = datetime.now().strftime("%Y-%m-%d %A")
@@ -57,6 +104,12 @@ def build_system_prompt(tool_names: list[str]) -> str:
         )
     else:
         rules.append("当前未开放写入工具。用户要求创建或修改数据时，说明暂不支持并给出建议。")
+
+    # 风格与记忆：放在规则之后、事实之前，模型更容易把它们当"说话方式"而不是"任务"
+    rules.append(STYLE_RULES.get(reply_style or DEFAULT_STYLE, STYLE_RULES[DEFAULT_STYLE]))
+    block = memory_block(memories)
+    if block:
+        rules.append(block)
     return "\n".join(rules)
 
 
@@ -77,5 +130,9 @@ def trim_history(rows: list[dict]) -> list[dict]:
     return picked
 
 
-def build_messages(rows: list[dict], tool_names: list[str]) -> list[dict]:
-    return [{"role": "system", "content": build_system_prompt(tool_names)}] + trim_history(rows)
+def build_messages(rows: list[dict], tool_names: list[str],
+                   memories: list[dict] | None = None,
+                   reply_style: str = DEFAULT_STYLE) -> list[dict]:
+    return [{"role": "system",
+             "content": build_system_prompt(tool_names, memories, reply_style)}] \
+        + trim_history(rows)

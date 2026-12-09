@@ -2,11 +2,15 @@
 
 只读部分（P2.4）：阶段、进度、阶段任务。
 P2.5 新增：差异分析、调整提案（生成 / 列表 / 应用 / 拒绝）、风险提醒（扫描 / 列表 / 忽略）。
+P2.6 新增：AI 处理建议 `GET /{project_id}/advice`（10 分钟指纹缓存，模型不可用回退规则文案）。
 
 两条硬规矩：
 1. 进度、差异、风险全部由 `plans.service` / `plans.analysis` 现算，接口不接受百分比入参；
 2. 提案的「生成」与「应用」分离，应用在单事务内完成且逐条校验前置值，
    校验失败整笔回滚——不存在"改了一半"的中间态。
+
+建议接口的第三条规矩：模型只写"怎么处理"，数字一律来自 `analysis.analyze_gaps`，
+`based_on` 明确列出建议所依据的字段与取值，便于用户复核。
 """
 import asyncio
 import logging
@@ -15,7 +19,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from app.core.security import require_admin
-from app.modules.plans import adjust, alerts, analysis
+from app.modules.plans import adjust, advice, alerts, analysis
 from app.modules.plans import service as plan_service
 
 logger = logging.getLogger(__name__)
@@ -108,6 +112,21 @@ def plan_analysis(project_id: int, user: dict = Depends(require_admin)):
     if data is None:
         raise HTTPException(status_code=404, detail="该项目没有分阶段计划")
     data["suggested_shift_days"] = analysis.drift_days(data)
+    return data
+
+
+@router.get("/{project_id}/advice")
+def plan_advice(project_id: int, refresh: int = 0,
+                user: dict = Depends(require_admin)):
+    """AI 处理建议：先做哪条差异、怎么做、预期效果。
+
+    - `refresh=1` 跳过缓存强制重算（用于用户明确点击「重新分析」）；
+    - 默认命中 10 分钟内的同指纹缓存，避免反复进页面就烧一次模型调用；
+    - 模型不可用时 `source="rule"`，正文为各差异的 `detail` 拼接，HTTP 仍 200。
+    """
+    data = advice.build(project_id, use_cache=not bool(refresh))
+    if data is None:
+        raise HTTPException(status_code=404, detail="该项目没有分阶段计划")
     return data
 
 

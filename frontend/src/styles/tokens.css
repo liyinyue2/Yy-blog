@@ -2,20 +2,25 @@
    Y's Blog v3 · Design Tokens（自 site.css 1:1 迁移）
    ============================================================ */
 :root {
-  /* 色彩 · 亮色（默认） */
-  --surface: #f5f5f7;
+  /* 色彩 · 亮色（默认）—— v1.0 Liquid Glass：冰川蓝 / 淡紫 / 青，雾白底、深蓝灰字 */
+  --surface: #eef2f8;
   --surface-raised: #ffffff;
-  --ink: #1d1d1f;
-  --ink-2: #55555a;
-  --ink-3: #86868b;
-  --accent: #0a84ff;
+  --ink: #1e293b;
+  --ink-2: #4b5563;
+  --ink-3: #8a93a1;
+  --accent: #6a8ce0;
+  --accent-2: #a78bfa;
+  --accent-cyan: #22d3ee;
   --accent-ink: #ffffff;
+  --accent-grad: linear-gradient(135deg, #6a8ce0 0%, #a78bfa 100%);
   --danger: #e5484d;
   --ok: #30a46c;
+  --warn: #b8741a; /* 警示（介于 ok 与 danger 的琥珀）：AI 中心的"规则建议/待确认"用它 */
 
   /* 玻璃 */
   --glass-bg: rgba(255,255,255,.46);
   --glass-bg-strong: rgba(255,255,255,.72);
+  --drawer-bg: rgba(255,255,255,.93); /* 表单抽屉：高不透明度保证输入可读，仍保留轻微玻璃质感 */
   --glass-bg-dark: rgba(28,28,30,.72);
   --glass-blur: saturate(200%) blur(28px);
   --glass-blur-thin: saturate(180%) blur(18px);
@@ -42,8 +47,8 @@
   --gbtn-shadow-on: 0 2px 5px rgba(0,0,0,.07), 0 10px 26px rgba(0,0,0,.12);
   --gbtn-tint-danger: rgba(229,72,77,.10);
   --gbtn-tint-danger-hover: rgba(229,72,77,.18);
-  --gbtn-tint-accent: rgba(10,132,255,.12);
-  --focus-ring: 0 0 0 3px rgba(10,132,255,.35);
+  --gbtn-tint-accent: rgba(106,140,224,.12);
+  --focus-ring: 0 0 0 3px rgba(106,140,224,.35);
 
   /* 几何 */
   --r-s: 10px; --r-m: 16px; --r-l: 22px; --r-pill: 999px;
@@ -63,11 +68,11 @@
   --font-ui: Inter, "Noto Sans SC", system-ui, sans-serif;
   --fs-xs: 12px; --fs-s: 13px; --fs-m: 15px; --fs-l: 17px; --fs-xl: 22px;
 
-  /* 环境光斑（折射源） */
-  --ambient-1: rgba(10,132,255,.32);
-  --ambient-2: rgba(255,159,10,.24);
-  --ambient-3: rgba(191,90,242,.34); /* 左侧光斑：玻璃导航需要有色可折射才显形 */
-  --rail-bg: rgba(226,230,240,.58); /* 导航两栏的磨砂底：冷灰一档，白选中球才跳得出来 */
+  /* 环境光斑（折射源）——只留冰川蓝 / 淡紫 / 青，去掉此前的橙黄（用户嫌"脏"） */
+  --ambient-1: rgba(106,140,224,.30);
+  --ambient-2: rgba(167,139,250,.22);
+  --ambient-3: rgba(106,140,224,.30); /* 左侧光斑：玻璃导航需要有色可折射才显形 */
+  --rail-bg: rgba(226,232,244,.58); /* 导航两栏的磨砂底：冷灰一档，白选中球才跳得出来 */
 
   /* Liquid Glass */
   --lg-tint: rgba(255,255,255,.06);       /* iOS 质感：极轻 tint，去白雾 */
@@ -80,8 +85,10 @@
   --ink: #f5f5f7;
   --ink-2: rgba(235,235,245,.72);
   --ink-3: rgba(235,235,245,.45);
+  --warn: #e5a23f; /* 暗色下同语义提亮，纯琥珀在白底/深底都能读 */
   --glass-bg: rgba(44,44,46,.55);
   --glass-bg-strong: rgba(44,44,46,.80);
+  --drawer-bg: rgba(34,34,37,.94); /* 暗色表单抽屉同样提高不透明度 */
   --glass-bg-dark: rgba(20,20,22,.78);
   --glass-fallback: rgba(28,28,30,.98);
   --hairline: rgba(255,255,255,.12);
@@ -91,9 +98,9 @@
   --shadow-2: 0 2px 6px rgba(0,0,0,.45), 0 20px 48px rgba(0,0,0,.40);
   --lg-tint: rgba(28,28,30,.30);
   --lg-tint-hover: rgba(28,28,30,.40);
-  --ambient-1: rgba(10,132,255,.20);
-  --ambient-2: rgba(191,90,242,.14);
-  --ambient-3: rgba(191,90,242,.22);
+  --ambient-1: rgba(106,140,224,.20);
+  --ambient-2: rgba(167,139,250,.16);
+  --ambient-3: rgba(106,140,224,.22);
   --rail-bg: rgba(58,58,62,.52);
   /* 暗色玻璃控件：折射源来自环境光斑，tint 走深灰 */
   --gbtn-bg: rgba(86,86,90,.42);
@@ -112,8 +119,8 @@
   --gbtn-shadow-on: 0 2px 6px rgba(0,0,0,.45), 0 10px 26px rgba(0,0,0,.40);
   --gbtn-tint-danger: rgba(255,69,58,.18);
   --gbtn-tint-danger-hover: rgba(255,69,58,.28);
-  --gbtn-tint-accent: rgba(10,132,255,.22);
-  --focus-ring: 0 0 0 3px rgba(10,132,255,.5);
+  --gbtn-tint-accent: rgba(106,140,224,.22);
+  --focus-ring: 0 0 0 3px rgba(106,140,224,.5);
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }

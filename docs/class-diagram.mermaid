@@ -1,0 +1,326 @@
+%% ============================================================
+%% P3.0 Y's Assistant 主动陪伴式升级 —— 类与数据模型
+%% 与 docs/P3.0-主动陪伴助手架构.md 配套
+%% 说明：右侧 <<reuse>> 标注的类是本项目既有实现，本阶段只调用不重写。
+%% ============================================================
+
+classDiagram
+    direction LR
+
+    %% ---------- 数据模型（新增表） ----------
+    class AssistantEvent {
+        +int id
+        +int user_id
+        +str kind
+        +str scope
+        +str window
+        +str dedup_key
+        +str level
+        +str source_type
+        +str source_ref
+        +dict payload_json
+        +str status
+        +str text
+        +str text_source
+        +str model
+        +str trace
+        +int model_calls
+        +str created_at
+        +str not_before
+        +str delivered_at
+        +str dismissed_at
+        +str expires_at
+    }
+
+    class AssistantSettings {
+        +int user_id
+        +int proactive
+        +int greet
+        +int task_remind
+        +int risk_remind
+        +int done_feedback
+        +str frequency
+        +int dnd_enabled
+        +str dnd_start
+        +str dnd_end
+        +int bubble
+        +str reply_style
+        +str updated_at
+        +defaults() dict
+    }
+
+    class AssistantMemory {
+        +int id
+        +int user_id
+        +str kind
+        +str content
+        +str origin
+        +int source_conversation_id
+        +str status
+        +str created_at
+        +str updated_at
+    }
+
+    class AiMessage {
+        +int id
+        +int conversation_id
+        +str role
+        +str content
+        +str created_at
+        +str origin
+        +int event_id
+    }
+
+    %% ---------- 服务层（新增模块 app/modules/assistant/） ----------
+    class EventService {
+        +KIND_COOLDOWN dict
+        +MAX_CALLS_PER_HOUR int
+        +MAX_CALLS_PER_DAY int
+        +dedup_key(user_id, kind, scope, window) str
+        +window_of(kind, payload) str
+        +emit(user_id, kind, scope, window, payload, level, source_type, source_ref) dict
+        +in_dnd(now_t, start_s, end_s) bool
+        +gate(user_id, kind, prefs) tuple
+        +claim(event_id) bool
+        +inbox(user_id, limit, since_id) list
+        +dismiss(user_id, event_id) dict
+        +mute_kind(user_id, kind) dict
+        +quota_ok(user_id) bool
+    }
+
+    class SettingsStore {
+        +KEYS tuple
+        +get(user_id) dict
+        +put(user_id, payload) dict
+        +normalize(payload) dict
+        +allow_kind(prefs, kind) bool
+        +min_gap_seconds(prefs) int
+        +poll_interval(prefs) int
+    }
+
+    class ContextResolver {
+        +ROUTES dict
+        +resolve(user_id, route, entity, trigger) dict
+        +fetch_facts(route, entity, user) dict
+        +build_prompt_facts(kind, facts) str
+        +fingerprint(route, entity, facts) str
+    }
+
+    class ComposeService {
+        +TIMEOUT int
+        +STYLE_HINT dict
+        +SYSTEM str
+        +build(kind, payload, prefs, timeout) dict
+        +rule_text(kind, payload) str
+        +fingerprint_cache dict
+    }
+
+    class MemoryService {
+        +MAX_ITEMS int
+        +MAX_CHARS int
+        +list(user_id, kind, status) list
+        +create(user_id, kind, content, origin) dict
+        +update(user_id, mem_id, content) dict
+        +remove(user_id, mem_id) dict
+        +active_texts(user_id, limit) list
+        +sanitize(content) str
+    }
+
+    class AssistantRouter {
+        +GET /assistant/inbox
+        +POST /assistant/context
+        +POST /assistant/events/{id}/dismiss
+        +POST /assistant/events/{id}/mute
+        +GET /assistant/settings
+        +PUT /assistant/settings
+        +GET /assistant/memories
+        +POST /assistant/memories
+        +PUT /assistant/memories/{id}
+        +DELETE /assistant/memories/{id}
+    }
+
+    %% ---------- 前端（frontend/src/assistant/） ----------
+    class StatusBus {
+        +STATES list
+        +PRIORITY dict
+        +idle()
+        +listening()
+        +thinking()
+        +responding()
+        +greeting()
+        +notification()
+        +success()
+        +error()
+        +pulse()
+        +set(next, force) void
+    }
+
+    class EventBus {
+        +POLL_MS dict
+        +consumedIds Set
+        +queue list
+        +requestSession bool
+        +startPoller()
+        +stopPoller()
+        +pollOnce(force) void
+        +reportContext(route, entity, trigger) void
+        +dismiss(id) void
+        +muteKind(kind) void
+        +onInjected(cb) void
+    }
+
+    class RouteContextMap {
+        +ROUTES dict
+        +buildPayload(routeName, params) dict
+        +isSupported(routeName) bool
+    }
+
+    class AssistantBubble {
+        +item object
+        +visible bool
+        +show(item) void
+        +hide() void
+        +goTo(action) void
+        +later() void
+    }
+
+    class AssistantDock {
+        +pos object
+        +open bool
+        +settingsOpen bool
+        +small bool
+        +toggle() void
+    }
+
+    class AssistantOrb {
+        +status str
+        +pulseAt int
+        +size int
+        +build() void
+        +applyPreset(status) void
+    }
+
+    class SpaceAiChat {
+        +messages list
+        +sending bool
+        +send() void
+        +regenerate(msg) void
+        +stop() void
+        +injectProactive(item) void
+    }
+
+    %% ---------- 既有模块（只复用，不改职责） ----------
+    class AlertsScan {
+        <<reuse>>
+        +scan(project_id) dict
+        +list_alerts(project_id, status, limit) dict
+        +dismiss(alert_id) dict
+        -_dedup_key(project_id, kind, window) str
+        -_window(kind, gap, today) str
+    }
+
+    class PlanAnalysis {
+        <<reuse>>
+        +analyze_gaps(project_id) dict
+        +drift_days(data) int
+    }
+
+    class PlanService {
+        <<reuse>>
+        +list_plan_projects() list
+        +plan_detail(project_id) dict
+        +progress_only(project_id) dict
+    }
+
+    class ReportService {
+        <<reuse>>
+        +generate(week) dict
+        +weekly(week) dict
+        +latest() dict
+    }
+
+    class WorkspaceService {
+        <<reuse>>
+        +update_todo(tid, content, done, due, priority, project_id, source) bool
+        +create_todo(...) int
+        +list_todos(limit, offset, done, project_id, after_id) dict
+    }
+
+    class Analyst {
+        <<reuse>>
+        +analyze(kind, payload, prompt_hint, fallback, timeout) dict
+    }
+
+    class ConfigStore {
+        <<reuse>>
+        +effective() EffectiveConfig
+        +is_enabled() bool
+        +public_view() dict
+    }
+
+    class AgentEngine {
+        <<reuse>>
+        +sse(payload) str
+        +agent_stream(conversation_id, user, ip, messages, text_sink)
+    }
+
+    class AiContext {
+        <<reuse>>
+        +build_system_prompt(tool_names, memories, style) str
+        +trim_history(rows) list
+        +build_messages(rows, tool_names) list
+    }
+
+    class ActionStore {
+        <<reuse>>
+        +create_pending(...) dict
+        +confirm(action_id, user, ip) dict
+        +cancel(action_id, user, ip) dict
+    }
+
+    class Migrator {
+        <<reuse>>
+        +_ensure_assistant_schema(conn) void
+        +_ensure_ai_message_origin(conn) void
+        +run(quiet) void
+    }
+
+    %% ---------- 关系 ----------
+    AssistantSettings "1" --> "*" AssistantEvent : user_id 决定可见范围
+    AssistantMemory "0..8" ..> ComposeService : 注入系统提示（≤300 字）
+    AssistantEvent "1" --> "0..1" AiMessage : event_id 关联主动消息
+
+    EventService ..> AssistantEvent : 读写/去重/冷却
+    EventService ..> SettingsStore : 读偏好与闸门
+    EventService ..> ComposeService : 过闸门后生成
+    EventService ..> AlertsScan : 消费 alert 结果（不重写判定）
+    ComposeService ..> Analyst : 一次调用 + 规则兜底
+    Analyst ..> ConfigStore : 读模型配置
+    ContextResolver ..> PlanAnalysis : 取风险事实
+    ContextResolver ..> PlanService : 取进度事实
+    ContextResolver ..> WorkspaceService : 取待办事实
+    ContextResolver ..> ReportService : 取周报事实
+    AssistantRouter ..> EventService
+    AssistantRouter ..> SettingsStore
+    AssistantRouter ..> MemoryService
+    AssistantRouter ..> ContextResolver
+
+    WorkspaceService ..> EventService : update_todo 完成后 emit
+    AlertsScan ..> EventService : scan 新告警后 emit
+    ReportService ..> EventService : generate 完成后 emit
+
+    EventBus ..> AssistantRouter : 轮询 inbox / 上报 context
+    EventBus ..> RouteContextMap : 路由→载荷
+    EventBus ..> StatusBus : greeting / notification
+    EventBus ..> AssistantBubble : 入队展示
+    AssistantDock o-- AssistantOrb : 唯一 WebGL 场景
+    AssistantDock o-- AssistantBubble : 同一固定层
+    AssistantDock o-- SpaceAiChat : 面板内嵌（异步加载）
+    SpaceAiChat ..> AgentEngine : SSE 复用
+    SpaceAiChat ..> ActionStore : 确认状态机复用
+    SpaceAiChat ..> AiContext : 系统提示复用
+    StatusBus <.. AssistantOrb : props.status 只读
+    Migrator ..> AssistantEvent : 建表（幂等 _ensure_*）
+    Migrator ..> AssistantSettings : 建表
+    Migrator ..> AssistantMemory : 建表
+    Migrator ..> AiMessage : 加列 origin / event_id

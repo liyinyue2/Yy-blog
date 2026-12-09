@@ -10,6 +10,7 @@
 import { ref, computed, watch } from 'vue'
 import { api, errOf } from '../../api/client'
 import KnowledgeLinks from '../../space/KnowledgeLinks.vue'
+import GlassButton from '../../components/vue-bits/GlassButton.vue'
 
 const props = defineProps({ projectId: { type: Number, default: 0 } })
 const emit = defineEmits(['close'])
@@ -141,7 +142,7 @@ const dismiss = async (alertId) => {
           <h3>{{ detail?.project?.name || '计划详情' }}</h3>
           <p class="hint">{{ detail?.project?.summary || '正在加载…' }}</p>
         </div>
-        <button type="button" class="g-btn--sm" @click="emit('close')">收起</button>
+        <GlassButton class="plan-collapse" plain :width="52" :height="28" :radius="9" @click="emit('close')">收起</GlassButton>
       </header>
 
       <p v-if="state === 'error'" class="hint pad">{{ note }}</p>
@@ -205,9 +206,9 @@ const dismiss = async (alertId) => {
           </p>
 
           <div v-if="!pendingAdj" class="adj-actions">
-            <button type="button" class="g-btn--sm is-primary"
-                    :disabled="busy || (kind === 'reschedule' && !gaps.length)"
-                    @click="propose">生成方案</button>
+            <GlassButton class="plan-propose" plain :width="88" :height="28" :radius="9"
+                         :disabled="busy || (kind === 'reschedule' && !gaps.length)"
+                         @click="propose">生成方案</GlassButton>
             <span v-if="kind === 'reschedule' && !gaps.length" class="hint">当前无差异，无需顺延</span>
           </div>
 
@@ -230,9 +231,9 @@ const dismiss = async (alertId) => {
               </tbody>
             </table>
             <div class="adj-actions">
-              <button type="button" class="g-btn--sm is-primary" :disabled="busy"
-                      @click="applyAdj">确认应用</button>
-              <button type="button" class="g-btn--sm" :disabled="busy" @click="rejectAdj">忽略</button>
+              <GlassButton class="plan-apply" plain :width="88" :height="28" :radius="9" :disabled="busy"
+                            @click="applyAdj">确认应用</GlassButton>
+              <GlassButton class="plan-ignore" plain :width="52" :height="28" :radius="9" :disabled="busy" @click="rejectAdj">忽略</GlassButton>
               <span class="hint">
                 有效期至 {{ pendingAdj.expires_at || '—' }}，过期后需重新生成
               </span>
@@ -256,9 +257,9 @@ const dismiss = async (alertId) => {
               </li>
             </ul>
             <div v-if="lastRun.can_retry" class="adj-actions">
-              <button type="button" class="g-btn--sm" :disabled="busy" @click="retryAdj">
+              <GlassButton class="plan-retry" plain :width="148" :height="28" :radius="9" :disabled="busy" @click="retryAdj">
                 重试失败项（{{ lastRun.failed_items.length }} 条）
-              </button>
+              </GlassButton>
               <span class="hint">只重跑失败条目，已成功的不会重复执行</span>
             </div>
           </div>
@@ -343,7 +344,7 @@ const dismiss = async (alertId) => {
 .rate-row { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; font-size: 12.5px; }
 .bar { height: 8px; border-radius: 999px; background: #edeef2; overflow: hidden; }
 .bar.sm { height: 5px; margin: 6px 0 8px; }
-.bar i { display: block; height: 100%; background: var(--accent, #0a84ff); border-radius: 999px; transition: width .3s ease; }
+.bar i { display: block; height: 100%; background: var(--accent, #6a8ce0); border-radius: 999px; transition: width .3s ease; }
 
 .block { border: 1px solid #e8eaf0; border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
 .block-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
@@ -375,7 +376,10 @@ const dismiss = async (alertId) => {
 .cell-name { max-width: 210px; overflow-wrap: anywhere; }
 .diff .after { color: #0a6cd6; font-variant-numeric: tabular-nums; }
 .adj-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.g-btn--sm.is-primary { background: #20242c; color: #fff; border-color: #20242c; }
+/* vue-bits GlassButton 迁移（2026-12-08）：旧 .g-btn--sm.is-primary 深底规则随类名移除而废弃（已删）；
+   抽屉是浅色主题，主操作墨色用抽屉自己的深色 #20242c（而非暗色页面配方的 #dbe7ff，白底上不可读） */
+.plan-propose :deep(.gs-btn),
+.plan-apply :deep(.gs-btn) { color: #20242c; font-weight: 500; }
 
 .phase { border: 1px solid #e8eaf0; border-radius: 12px; padding: 12px 14px; }
 .phase.is-active { border-color: #cfe0ff; background: #fbfdff; }
@@ -388,12 +392,12 @@ const dismiss = async (alertId) => {
 .task-title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .task-know {
   flex: none; padding: 1px 7px; border: 1px solid #e8eaf0; border-radius: 999px;
-  background: transparent; color: var(--accent, #0a84ff); font-size: 10.5px; cursor: pointer;
+  background: transparent; color: var(--accent, #6a8ce0); font-size: 10.5px; cursor: pointer;
 }
-.task-know:hover { border-color: var(--accent, #0a84ff); }
+.task-know:hover { border-color: var(--accent, #6a8ce0); }
 .task-list li.done .task-title { color: var(--ink-2, #8a9099); text-decoration: line-through; }
 .tick-dot { width: 12px; height: 12px; border-radius: 4px; border: 1.5px solid #cfd3dc; flex: none; }
-.tick-dot.on { background: var(--accent, #0a84ff); border-color: var(--accent, #0a84ff); }
+.tick-dot.on { background: var(--accent, #6a8ce0); border-color: var(--accent, #6a8ce0); }
 .suggest { border-top: 1px dashed #e8eaf0; padding-top: 12px; }
 .suggest h4 { margin: 0 0 8px; font-size: 13px; }
 .suggest ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; line-height: 1.6; }

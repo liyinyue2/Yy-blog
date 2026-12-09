@@ -128,12 +128,13 @@ def main():
         page.goto(BASE + "/space/ai/chat", wait_until="networkidle", timeout=30000)
         page.wait_for_timeout(600)
         check("⑩ AI 对话页可打开", page.locator("h2", has_text="AI 对话").count() > 0)
-        check("⑪ 页头指向配置中心", page.locator("a[href='/space/ai/config']").count() > 0)
+        # P3.0 起设置入口收进悬浮面板；AI 中心隐藏悬浮球避免遮住输入区。
+        check("⑪ AI 中心不渲染悬浮球", page.locator(".orb-btn").count() == 0)
         page.get_by_role("button", name="新建对话").click()
         page.wait_for_timeout(600)
-        check("⑩b 欢迎态标题与快捷建议",
+        check("⑩b 欢迎态标题与六条快捷操作",
               page.locator(".chat-welcome h3", has_text="有什么任务需要我帮你处理？").count() > 0
-              and page.locator(".sug").count() == 4, page.inner_text(".chat-welcome")[:80])
+              and page.locator(".sug").count() == 6, page.inner_text(".chat-welcome")[:80])
 
         box = page.locator("textarea[placeholder='输入消息，回车发送…']")
         box.fill("列一下待办")

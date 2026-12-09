@@ -63,7 +63,7 @@ onMounted(async () => {
 .post-body :deep(img) { max-width: 100%; border-radius: var(--r-m); }
 .post-body :deep(blockquote) {
   margin: 20px 0; padding: 14px 20px; border-left: 3px solid var(--accent);
-  background: rgba(10,132,255,.06); border-radius: 0 var(--r-s) var(--r-s) 0;
+  background: rgba(106,140,224,.06); border-radius: 0 var(--r-s) var(--r-s) 0;
   color: var(--ink-2);
 }
 .post-footer {

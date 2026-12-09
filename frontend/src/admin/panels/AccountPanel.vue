@@ -6,6 +6,7 @@
 import { ref, onMounted } from 'vue'
 import { api, errOf, clearTokens } from '../../api/client'
 import { confirmAsk } from '../../composables/useConfirm'
+import GlassButton from '../../components/vue-bits/GlassButton.vue'
 
 const me = ref(null)
 const form = ref({ old_password: '', new_password: '', repeat: '' })
@@ -65,7 +66,7 @@ onMounted(load)
           <input id="pw-rep" v-model="form.repeat" type="password" autocomplete="new-password" /></div>
       </div>
       <div class="set-foot">
-        <button type="submit" class="g-btn--sm g-btn--primary" :disabled="saving">{{ saving ? '提交中…' : '修改密码' }}</button>
+        <GlassButton type="submit" class="acct-save" :width="88" :height="30" :radius="10" :disabled="saving">{{ saving ? '提交中…' : '修改密码' }}</GlassButton>
         <span class="hint" :class="{ danger: bad }">{{ note }}</span>
       </div>
     </form>
@@ -80,4 +81,7 @@ onMounted(load)
 .set-group { margin-top: 18px; }
 .set-foot { display: flex; align-items: center; gap: 12px; margin-top: 16px; }
 .hint.danger { color: var(--danger); }
+
+/* vue-bits GlassButton 迁移（2026-12-08）：玻璃外观由组件承担，scoped 补墨色 */
+.acct-save :deep(.gs-btn) { color: #dbe7ff; font-weight: 500; }
 </style>

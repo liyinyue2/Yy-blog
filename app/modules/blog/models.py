@@ -47,4 +47,14 @@ class SubscribeBody(BaseModel):
 
 class ConvertBody(BaseModel):
     filename: str = Field(min_length=1, max_length=255)
-    data: str = Field(min_length=1, max_length=20_000_000)  # base64，对应 15MB 原文件
+    # 15MB 原文件 base64 后约 20,971,520 字符，旧上限 20,000,000 会误拒合法大文件
+    data: str = Field(min_length=1, max_length=21_000_000)
+
+
+class ImportFile(BaseModel):
+    filename: str = Field(min_length=1, max_length=255)
+    data: str = Field(min_length=1, max_length=21_000_000)
+
+
+class BatchImportBody(BaseModel):
+    files: list[ImportFile] = Field(min_length=1, max_length=20)

@@ -76,12 +76,6 @@ def list_projects_page(visibility: str = "", limit: int = 20,
             "after_id": cursor}
 
 
-def get_project(pid: int) -> dict | None:
-    row = db.conn().execute(
-        f"SELECT {PROJECT_COLS} FROM projects WHERE id = ?", (pid,)).fetchone()
-    return _row_out(row) if row else None
-
-
 def slugify(name: str, fallback_prefix: str = "project") -> str:
     text = unicodedata.normalize("NFKC", name).strip().lower()
     text = re.sub(r"[\s_]+", "-", text)

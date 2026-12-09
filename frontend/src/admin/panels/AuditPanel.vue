@@ -3,6 +3,7 @@
 import { ref, onMounted } from 'vue'
 import { api } from '../../api/client'
 import DataState from '../../components/ui/DataState.vue'
+import GlassButton from '../../components/vue-bits/GlassButton.vue'
 
 const rows = ref([])
 const state = ref('loading')
@@ -27,11 +28,11 @@ onMounted(load)
   <section class="panel">
     <header class="panel-head">
       <div><h2>审计日志</h2><p class="hint">后台敏感操作与登录失败记录</p></div>
-      <button type="button" class="g-btn" @click="load">刷新</button>
+      <GlassButton class="audit-refresh" :width="52" :height="30" :radius="10" @click="load">刷新</GlassButton>
     </header>
     <div class="toolbar">
       <input v-model="query" type="search" placeholder="搜索动作 / 用户 / IP / 详情…" @keyup.enter="load" />
-      <button type="button" class="g-btn--sm" @click="load">搜索</button>
+      <GlassButton class="audit-search" :width="52" :height="30" :radius="10" @click="load">搜索</GlassButton>
     </div>
 
     <DataState :state="state" empty-text="没有匹配的审计记录。" @retry="load">
@@ -45,7 +46,7 @@ onMounted(load)
           </tr>
         </tbody>
       </table>
-      <button v-if="more" type="button" class="g-btn load-more" @click="loadMore">加载更多</button>
+      <GlassButton v-if="more" class="audit-more load-more" :width="88" :height="30" :radius="10" @click="loadMore">加载更多</GlassButton>
     </DataState>
   </section>
 </template>

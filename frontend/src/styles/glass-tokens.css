@@ -1,0 +1,78 @@
+/* ============================================================================
+   glass-tokens.css — 液态玻璃设计系统 · 统一变量
+   ----------------------------------------------------------------------------
+   范围：个人数字空间的图标、按钮、导航项、快捷启动等交互表面。
+   组件：Vue Bits GlassSurface / GlassIcons（MIT，源码级集成）。
+   本文件只定义变量与少量工具类，不做大面积全局覆盖（规范第六节要求）。
+
+   加载顺序：在 space-light.css 之前（main.js 已保证），允许后者按需覆盖。
+   ========================================================================== */
+
+:root {
+  /* ---- 玻璃材质档位 ----
+     sm: 小图标按钮 / Dock 按钮（40px 级）
+     md: 常规按钮 / 快捷启动（52~64px 级）
+     lg: 大容器（导航项 / 面板级） */
+  --gl-blur-sm: 8px;
+  --gl-blur-md: 12px;
+  --gl-blur-lg: 18px;
+
+  --gl-sat-sm: 1.5;
+  --gl-sat-md: 1.55;
+  --gl-sat-lg: 1.7;
+
+  /* 白玻璃底：液态透明档（2026-12-08 质感切换）
+     常态近零白底，靠边缘高光与折射体现玻璃；hover 只轻扫一层。
+     选中态保留较高白底保证文字可读。 */
+  --gl-tint: rgba(255, 255, 255, 0.10);
+  --gl-tint-hover: rgba(255, 255, 255, 0.26);
+  --gl-tint-active: rgba(255, 255, 255, 0.40);
+  --gl-tint-on: rgba(255, 255, 255, 0.88);   /* 选中态 */
+
+  /* 边框与高光 */
+  --gl-rim: rgba(255, 255, 255, 0.72);
+  --gl-rim-strong: rgba(255, 255, 255, 0.95);
+  --gl-hl-top: rgba(255, 255, 255, 0.92);
+  --gl-hl-bottom: rgba(255, 255, 255, 0.36);
+
+  /* 投影 */
+  --gl-shadow:
+    inset 0 1px 0 var(--gl-hl-top),
+    inset 0 -1px 0 var(--gl-hl-bottom),
+    0 4px 14px -8px rgba(84, 96, 140, 0.28);
+  --gl-shadow-hover:
+    inset 0 1px 0 var(--gl-hl-top),
+    inset 0 -1px 0 var(--gl-hl-bottom),
+    0 10px 26px -12px rgba(84, 96, 140, 0.38);
+
+  /* 圆角档位 */
+  --gl-r-sm: 11px;   /* 图标按钮 */
+  --gl-r-md: 14px;   /* 快捷启动 / 中按钮 */
+  --gl-r-lg: 18px;   /* 导航项 / 大容器 */
+
+  /* 尺寸档位 */
+  --gl-size-icon: 38px;      /* 顶部/侧栏图标按钮 */
+  --gl-size-dock: 42px;      /* Dock 按钮 */
+  --gl-size-tile: 46px;      /* 快捷启动瓷砖 */
+
+  /* 墨水：图标线条色（2026-12-08 深色雪夜版：亮白为默认，
+     浅色页面由使用方通过 color 局部覆盖） */
+  --gl-ink: #f2f6ff;
+  --gl-ink-soft: rgba(226, 236, 250, 0.72);
+
+  /* 交互 */
+  --gl-lift: -2px;
+  --gl-press-scale: 0.965;
+  --gl-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --gl-t-fast: 160ms;
+  --gl-t-slow: 320ms;
+}
+
+/* ---- 减弱动效：所有玻璃交互件统一降级 ---- */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --gl-lift: 0px;
+    --gl-t-fast: 0ms;
+    --gl-t-slow: 0ms;
+  }
+}

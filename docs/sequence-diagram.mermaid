@@ -1,0 +1,139 @@
+%% ============================================================
+%% P3.0 Y's Assistant 主动陪伴式升级 —— 关键调用序列
+%% 与 docs/P3.0-主动陪伴助手架构.md 配套
+%% 共三个序列：A 前端上下文触发 / B 后端业务事件投递 / C 重新生成
+%% ============================================================
+
+%% ---------- A：进入空间首页 → 今日计划短句 → 气泡 ----------
+sequenceDiagram
+    autonumber
+    participant Dock as AssistantDock.vue
+    participant Ev as assistant/events.js
+    participant Ctx as assistant/context.js
+    participant API as assistant/router.py
+    participant ES as assistant/events.py
+    participant SS as assistant/settings_store.py
+    participant CP as assistant/compose.py
+    participant AN as ai/analyst.py
+    participant CFG as ai/config_store.py
+    participant DB as SQLite (blog.db)
+
+    Dock->>Ev: router.afterEach(route=space-dashboard)
+    Ev->>Ctx: buildPayload('space-dashboard', params)
+    Ctx-->>Ev: {route, trigger:'enter', entity:{}, context_version:1}
+    Ev->>API: POST /api/space/assistant/context (Bearer)
+    API->>SS: get(user_id)
+    SS->>DB: SELECT assistant_settings WHERE user_id=?
+    SS-->>API: prefs{proactive:1, frequency:'normal', dnd:23:00-07:00}
+    API->>ES: emit(kind='daily_brief', scope='page:space-dashboard', window='day:2026-12-01')
+    ES->>DB: INSERT OR IGNORE assistant_events (dedup_key='1:daily_brief:page:space-dashboard:day:2026-12-01')
+    alt 唯一索引命中（今天已播报）
+        DB-->>ES: rowcount=0
+        ES-->>API: {created:false}
+        API-->>Ev: {ok:true, items:[]}
+        Ev-->>Dock: 无事发生（不发请求、不弹气泡）
+    else 新建事件
+        DB-->>ES: rowcount=1
+        ES->>ES: 过闸门：proactive / 分类开关 / in_dnd / 全局最小间隔 / 每小时6次
+        alt 未过闸门（免打扰或超额度）
+            ES->>DB: UPDATE not_before=? / 保持 status='new'
+            ES-->>API: {created:true, ready:false}
+        else 过闸门
+            ES->>DB: UPDATE status='generating' WHERE id=? AND status='new'
+            ES->>CP: build(kind, payload)
+            CP->>AN: analyze('assistant', payload, fallback=rule_text(kind), timeout=8)
+            AN->>CFG: effective()
+            CFG-->>AN: {base_url, model, api_key, timeout}
+            alt 模型可用
+                AN-->>CP: {text, source:'model', duration_ms}
+            else 超时 / 无配置 / 上游错误
+                AN-->>CP: {text, source:'rule', error}
+            end
+            CP-->>ES: {text, text_source, model, model_calls:1}
+            ES->>DB: UPDATE text/text_source/model/model_calls, status='ready'
+            ES-->>API: {created:true, ready:true}
+        end
+        API->>DB: audit_log('assistant-event', kind, user)
+        API-->>Ev: {ok:true, items:[{id, kind, text, action, payload}]}
+        Ev->>Ev: consumedIds.add(id)
+        Ev-->>Dock: bubble.show(item)
+        Dock->>Dock: assistant.notification()（仅在非请求会话中）
+    end
+
+%% ---------- B：完成重要待办 → 后端事件 → 前端轮询取到 ----------
+sequenceDiagram
+    autonumber
+    participant UI as SpaceTodos.vue
+    participant WR as workspace/router.py:toggle_todo
+    participant WS as workspace/service.py:update_todo
+    participant ES as assistant/events.py
+    participant DB as SQLite
+    participant Ev as assistant/events.js
+    participant API as assistant/router.py
+    participant Dock as AssistantDock.vue
+    participant Orb as AssistantOrb.vue
+
+    UI->>WR: PUT /api/workspace/todos/12 {done:true}
+    WR->>WS: update_todo(12, done=True, priority=1, user, ip)
+    WS->>DB: SELECT done, completed_at FROM workspace.todos WHERE id=12
+    DB-->>WS: {done:0, completed_at:''}
+    WS->>DB: UPDATE todos SET done=1, completed_at='2026-12-01' ...
+    WS->>DB: UPDATE todos SET priority=1 (原值不变)
+    WS->>ES: emit(kind='task_done_key', scope='todo:12', window='once:todo:12')
+    ES->>DB: INSERT OR IGNORE assistant_events (dedup_key='1:task_done_key:todo:12:once:todo:12')
+    Note over WS,ES: 整段 emit 包在 try/except 内——播报失败不影响业务写入
+    ES->>ES: 闸门通过 → 认领 → compose.analyze() 一次
+    ES->>DB: status='ready', text='「迁移脚本回填」已完成，这条是今天第 2 项重要任务。'
+    WS-->>WR: True
+    WR-->>UI: {ok:true}
+
+    loop 每 45s，且 document.visible
+        Ev->>API: GET /api/space/assistant/inbox?limit=5
+        API->>DB: SELECT ... WHERE user_id=? AND status='ready' AND not_before<=now
+        DB-->>API: [{id:41, kind:'task_done_key', text, action}]
+        API->>DB: UPDATE status='delivered', delivered_at=now
+        API-->>Ev: {items:[...]}
+        Ev->>Dock: bubble.show(item)  （队列 >1 时只显示最新一条）
+        Dock->>Orb: status='notification'
+        Note over Dock,Orb: 若此刻正在聊天（request session），<br/>只入队不切状态，等流结束再显示
+    end
+    Dock->>Dock: 用户点×或「稍后」→ POST /events/41/dismiss
+    Dock->>Orb: status='idle'（无自动定时器，由气泡关闭驱动）
+
+%% ---------- C：重新生成一轮回复 ----------
+sequenceDiagram
+    autonumber
+    participant Chat as SpaceAiChat.vue
+    participant API as ai/router.py:chat
+    participant DB as SQLite
+    participant CTX as ai/context.py
+    participant ST as assistant/settings_store.py
+    participant MEM as assistant/memory.py
+    participant EN as ai/engine.py
+    participant UP as 上游模型
+
+    Chat->>Chat: 用户点击「重新生成」(assistant message id=88)
+    Chat->>API: POST /api/space/ai/chat {conversation_id:5, regenerate_of:88}
+    API->>DB: SELECT * FROM ai_messages WHERE id=88 AND conversation_id=5
+    alt 不是该会话的 assistant 消息
+        API-->>Chat: 400/404（不泄露）
+    else origin='proactive'
+        API-->>Chat: 400 {detail:'主动消息不支持重新生成'}
+    else 正常
+        API->>DB: DELETE FROM ai_messages WHERE id=88
+        API->>DB: SELECT role,content FROM ai_messages WHERE conversation_id=5 AND id<88 ORDER BY id
+        DB-->>API: history（末尾是那条 user 消息，不再插入新 user）
+        API->>ST: get(user_id)
+        ST-->>API: {reply_style:'concise', ...}
+        API->>MEM: active_texts(user_id, limit=8)
+        MEM-->>API: ['称呼：阿远','偏好：晚上做深度工作']
+        API->>CTX: build_system_prompt(tool_names, memories, style)
+        CTX-->>API: system prompt（≤400 字事实块 + 记忆 8 条）
+        API->>EN: agent_stream(conversation_id, user, ip, messages, full)
+        EN->>UP: POST /chat/completions (stream=true)
+        UP-->>EN: data: {...delta/tool_calls...}
+        EN-->>API: {"delta": ...} / {"type":"tool_call"} / {"type":"tool_result"}
+        API-->>Chat: SSE 逐条
+        Chat->>Chat: assistant.thinking() → pulse() → responding → [DONE] → success()
+        API->>DB: INSERT INTO ai_messages (assistant, full, origin='chat')
+    end

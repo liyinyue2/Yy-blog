@@ -209,7 +209,6 @@
     0 6px 18px -6px rgba(0, 0, 0, .6);
   color: #14141a;
 }
-[data-theme="dark"] .mp-queue li button:hover { background: rgba(255, 255, 255, .10); }
 
 /* 播放器比主面板更亮一档、投影更强，读起来才像浮在面板之上 */
 .mp-bar[data-ogui-glass] {
