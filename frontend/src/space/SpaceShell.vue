@@ -24,7 +24,8 @@ import Dock from '../components/vue-bits/Dock.vue'
    白色雪花在浅灰页上几乎不可见，故走 lightMode + 浅蓝灰 tint，
    让雪花作为彩色像素可辨。 */
 const PixelSnowBg = defineAsyncComponent(() => import('../components/vue-bits/PixelSnowBg.vue'))
-import GlassSearchBar from '../components/liquid-glass/GlassSearchBar.vue'
+import SoapBubbleSearch from '../components/soap-bubble/vue/SoapBubbleSearch.vue'
+import SoapBubbleMenu from '../components/soap-bubble/vue/SoapBubbleMenu.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -296,7 +297,7 @@ const dockItems = computed(() => DOCK.map(d => d.separator
 
 /* 聚合搜索 */
 const query = ref('')
-const searchInput = ref(null)
+const searchWrap = ref(null)
 const groups = ref([])
 const searching = ref(false)
 const searchOpen = ref(false)
@@ -328,8 +329,9 @@ const onHotkey = e => {
   if (String(e.key).toLowerCase() !== 'k') return
   if (!authed.value) return
   e.preventDefault()
-  searchInput.value?.focus()
-  searchInput.value?.select()
+  const input = searchWrap.value?.querySelector('input')
+  input?.focus()
+  input?.select()
 }
 
 /* 搜索接口给的是 v2 静态地址，映射到 SPA 路由 */
@@ -453,24 +455,27 @@ onBeforeUnmount(() => {
           <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="ICONS.menu"/></svg>
         </GlassIconButton>
 
-        <div class="top-search">
-          <!-- 液态玻璃搜索框：源码来自 Liquid-Glass-Vue（MIT），逻辑仍走原 onQuery -->
-          <GlassSearchBar ref="searchInput" v-model="query" class="ts-glass"
-                          placeholder="搜索内容… (Ctrl + K)"
-                          aria-label="搜索空间内容"
-                          @update:modelValue="onQuery"
-                          @focus="searchOpen = groups.length > 0" />
-          <div v-if="searchOpen" class="search-pop lg-panel">
-            <p v-if="searching" class="pop-hint">正在搜索…</p>
-            <template v-else-if="groups.length">
-              <div v-for="g in groups" :key="g.type" class="pop-group">
-                <p class="pop-title">{{ g.label || g.type }}</p>
-                <!-- 搜索结果行本体：列表行不迁 GlassButton -->
-                <button v-for="(it, i) in g.items" :key="i" type="button" class="pop-item" data-plain
-                        @click="openHit(it)">{{ it.title || it.name || '(无标题)' }}</button>
-              </div>
-            </template>
-            <p v-else class="pop-hint">没有匹配结果。</p>
+        <div class="top-search" ref="searchWrap">
+          <!-- 泡膜搜索框：soap-bubble Vue 移植（ReactDrops 许可，End Product 集成），逻辑仍走原 onQuery -->
+          <div class="ts-pop-wrap" @focusin="searchOpen = groups.length > 0">
+            <SoapBubbleSearch v-model="query"
+                              placeholder="搜索内容… (Ctrl + K)"
+                              aria-label="搜索空间内容"
+                              @update:modelValue="onQuery" />
+            <SoapBubbleMenu :open="searchOpen" class="ts-pop-menu">
+              <template #panel>
+                <p v-if="searching" class="pop-hint">正在搜索…</p>
+                <template v-else-if="groups.length">
+                  <div v-for="g in groups" :key="g.type" class="pop-group">
+                    <p class="pop-title">{{ g.label || g.type }}</p>
+                    <!-- 搜索结果行本体：列表行不迁 GlassButton -->
+                    <button v-for="(it, i) in g.items" :key="i" type="button" class="pop-item" data-plain
+                            @click="openHit(it)">{{ it.title || it.name || '(无标题)' }}</button>
+                  </div>
+                </template>
+                <p v-else class="pop-hint">没有匹配结果。</p>
+              </template>
+            </SoapBubbleMenu>
           </div>
         </div>
 
@@ -675,4 +680,9 @@ onBeforeUnmount(() => {
 @media (prefers-reduced-motion: reduce) {
   .dock-btn, .sb-caret, .space-sidebar { transition: none; }
 }
+
+/* 泡膜搜索弹层：菜单面板撑满搜索框宽度（面板本体 absolute 于菜单根） */
+.ts-pop-wrap { position: relative; }
+.top-search :deep(.ts-pop-menu) { display: block; width: 100%; }
+.top-search :deep(.soap-bubble-menu-panel) { left: 0; right: 0; min-width: 0; }
 </style>

@@ -387,6 +387,7 @@ const art = shallowRef<ShapeArt | null>(null);
 
 const containerRef = ref<HTMLDivElement | null>(null);
 const feImageRef = ref<SVGFEImageElement | null>(null);
+const monoChannelRef = ref<SVGFEDisplacementMapElement | null>(null);
 const redChannelRef = ref<SVGFEDisplacementMapElement | null>(null);
 const greenChannelRef = ref<SVGFEDisplacementMapElement | null>(null);
 const blueChannelRef = ref<SVGFEDisplacementMapElement | null>(null);
@@ -436,6 +437,12 @@ const updateDisplacementMap = () => {
 
 const updateFilter = () => {
   updateDisplacementMap();
+  // 2026-12-09 单通道折叠：三通道偏移全 0 时三次 feDisplacementMap 输出相同，只设单通道 scale。
+  if (monoDisplacement.value && monoChannelRef.value) {
+    monoChannelRef.value.setAttribute('scale', props.distortionScale.toString());
+    monoChannelRef.value.setAttribute('xChannelSelector', props.xChannel);
+    monoChannelRef.value.setAttribute('yChannelSelector', props.yChannel);
+  }
   [
     { el: redChannelRef.value, offset: props.redOffset },
     { el: greenChannelRef.value, offset: props.greenOffset },
@@ -562,15 +569,20 @@ watch(
   { flush: 'post' }
 );
 
+/* 2026-12-09 全局折射开关（用户裁决：开=全局开、关=全局关，不做滚动隐藏）：
+   refractOn 关时 webgl/svg 折射全部回退磨砂 fallback，页面级 GlassCard 与便当格同受控。 */
+import { refractOn } from '../../glass/refraction.js';
+
 const webgl = computed(
   () =>
     checked.value &&
     props.refraction &&
+    refractOn.value &&
     Boolean(props.backdrop) &&
     !webglFailed.value &&
     (props.renderer === 'webgl' || (props.renderer === 'auto' && !svgSupported.value))
 );
-const refractive = computed(() => !webgl.value && svgSupported.value && props.refraction);
+const refractive = computed(() => !webgl.value && svgSupported.value && props.refraction && refractOn.value);
 const frosted = computed(() => !webgl.value && !refractive.value);
 
 const startWebgl = () => {
@@ -853,6 +865,12 @@ const containerStyle = computed(() => {
 const modeClass = computed(() =>
   webgl.value ? 'glass-surface--webgl' : refractive.value ? 'glass-surface--svg' : 'glass-surface--fallback'
 );
+
+// 2026-12-09：三通道色散偏移全为 0 时，red/green/blue 三次 feDisplacementMap 的 scale 相同、
+// 输出逐通道相同，折叠为单次 feDisplacementMap 可省约 2/3 软件光栅化成本（观感不变）。
+const monoDisplacement = computed(
+  () => props.redOffset === 0 && props.greenOffset === 0 && props.blueOffset === 0
+);
 </script>
 
 <template>
@@ -862,41 +880,46 @@ const modeClass = computed(() =>
         <filter :id="filterId" color-interpolation-filters="sRGB" x="0%" y="0%" width="100%" height="100%">
           <feImage ref="feImageRef" x="0" y="0" width="100%" height="100%" preserveAspectRatio="none" result="map" />
 
-          <feDisplacementMap ref="redChannelRef" in="SourceGraphic" in2="map" id="redchannel" result="dispRed" />
-          <feColorMatrix
-            in="dispRed"
-            type="matrix"
-            values="1 0 0 0 0
-                    0 0 0 0 0
-                    0 0 0 0 0
-                    0 0 0 1 0"
-            result="red"
-          />
+          <template v-if="!monoDisplacement">
+            <feDisplacementMap ref="redChannelRef" in="SourceGraphic" in2="map" id="redchannel" result="dispRed" />
+            <feColorMatrix
+              in="dispRed"
+              type="matrix"
+              values="1 0 0 0 0
+                      0 0 0 0 0
+                      0 0 0 0 0
+                      0 0 0 1 0"
+              result="red"
+            />
 
-          <feDisplacementMap ref="greenChannelRef" in="SourceGraphic" in2="map" id="greenchannel" result="dispGreen" />
-          <feColorMatrix
-            in="dispGreen"
-            type="matrix"
-            values="0 0 0 0 0
-                    0 1 0 0 0
-                    0 0 0 0 0
-                    0 0 0 1 0"
-            result="green"
-          />
+            <feDisplacementMap ref="greenChannelRef" in="SourceGraphic" in2="map" id="greenchannel" result="dispGreen" />
+            <feColorMatrix
+              in="dispGreen"
+              type="matrix"
+              values="0 0 0 0 0
+                      0 1 0 0 0
+                      0 0 0 0 0
+                      0 0 0 1 0"
+              result="green"
+            />
 
-          <feDisplacementMap ref="blueChannelRef" in="SourceGraphic" in2="map" id="bluechannel" result="dispBlue" />
-          <feColorMatrix
-            in="dispBlue"
-            type="matrix"
-            values="0 0 0 0 0
-                    0 0 0 0 0
-                    0 0 1 0 0
-                    0 0 0 1 0"
-            result="blue"
-          />
+            <feDisplacementMap ref="blueChannelRef" in="SourceGraphic" in2="map" id="bluechannel" result="dispBlue" />
+            <feColorMatrix
+              in="dispBlue"
+              type="matrix"
+              values="0 0 0 0 0
+                      0 0 0 0 0
+                      0 0 1 0 0
+                      0 0 0 1 0"
+              result="blue"
+            />
 
-          <feBlend in="red" in2="green" mode="screen" result="rg" />
-          <feBlend in="rg" in2="blue" mode="screen" result="output" />
+            <feBlend in="red" in2="green" mode="screen" result="rg" />
+            <feBlend in="rg" in2="blue" mode="screen" result="output" />
+          </template>
+          <template v-else>
+            <feDisplacementMap ref="monoChannelRef" in="SourceGraphic" in2="map" result="output" />
+          </template>
           <feGaussianBlur ref="gaussianBlurRef" in="output" stdDeviation="0.7" />
         </filter>
       </defs>

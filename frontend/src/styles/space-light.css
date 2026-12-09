@@ -488,45 +488,144 @@ body:has(.space-shell) { background: #0a0e16; }
   color: #f2f6ff !important;
 }
 
-/* ---------------------------------------------------------------- 9. AI 中心 */
+/* ---------------------------------------------------------------- 9. AI 中心
+   （2026-12-09 液态玻璃重做：灰实色 slab 与蓝色实心块全部移除，
+   两栏改玻璃卡、助手正文直接落玻璃、用户气泡改蓝色液态玻璃、
+   输入区/快捷 chips/工具条按钮统一 §18 玻璃配方） */
+.space-shell .conv-panel,
+.space-shell .chat-panel {
+  background: linear-gradient(180deg, rgba(30, 36, 52, 0.50), rgba(15, 21, 34, 0.42));
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  border-radius: 20px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 18px 40px -24px rgba(0, 0, 0, 0.55);
+  -webkit-backdrop-filter: blur(10px) saturate(1.4);
+  backdrop-filter: blur(10px) saturate(1.4);
+}
+.space-shell .conv-head,
+.space-shell .chat-bar { border-color: rgba(255, 255, 255, 0.08) !important; }
 .space-shell .conv-item {
   background: transparent;
   border: 1px solid transparent;
   color: rgba(226, 236, 250, 0.72) !important;
-  border-radius: 14px;
+  border-radius: 12px;
 }
-.space-shell .conv-item:hover { background: rgba(255, 255, 255, 0.10) !important; }
+.space-shell .conv-item:hover { background: rgba(255, 255, 255, 0.06) !important; }
 .space-shell .conv-item.on {
-  background: var(--pill-on-bg-sm) !important;
-  border-color: rgba(255, 255, 255, 0.5) !important;
-  color: var(--pill-on-ink) !important;
-}
-.space-shell .conv-head,
-.space-shell .chat-bar { border-color: rgba(255, 255, 255, 0.10) !important; }
-.space-shell .ai-msg .bubble {
-  background: rgba(24, 32, 50, 0.85) !important;
-  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.07)) !important;
+  border-color: rgba(255, 255, 255, 0.22) !important;
   color: #f2f6ff !important;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
 }
+.space-shell .conv-item.on .conv-title { color: #f2f6ff !important; }
+/* 助手正文：去 slab，文字直接落在玻璃卡上，靠位置与用户气泡区分 */
+.space-shell .ai-msg .bubble {
+  background: none !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  color: #f2f6ff !important;
+}
+/* 用户气泡：蓝色液态玻璃（半透渐变 + blur + rim 高光），不再是实心蓝块 */
 .space-shell .ai-msg.me .bubble,
 .space-shell .ai-msg.user .bubble {
-  background: linear-gradient(180deg, rgba(74, 114, 216, 0.9), rgba(58, 90, 180, 0.85)) !important;
-  border-color: rgba(255, 255, 255, 0.25) !important;
+  background: linear-gradient(180deg, rgba(96, 140, 235, 0.40), rgba(58, 90, 180, 0.32)) !important;
+  border: 1px solid rgba(255, 255, 255, 0.22) !important;
   color: #fff !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 10px 24px -14px rgba(20, 40, 90, 0.8) !important;
+  -webkit-backdrop-filter: blur(8px) saturate(1.3);
+  backdrop-filter: blur(8px) saturate(1.3);
+  border-radius: 14px 14px 4px 14px;
 }
-.space-shell .composer {
-  background: rgba(16, 22, 36, 0.75) !important;
-  border: 1px solid rgba(255, 255, 255, 0.14) !important;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10) !important;
-}
-.space-shell .composer textarea { background: transparent !important; border: 0 !important; box-shadow: none !important; }
+/* 执行过程 / 通知 / 确认卡：玻璃薄底圆角，去硬边 slab */
 .space-shell .ai-notice,
 .space-shell .ai-trace,
 .space-shell .ai-action {
-  background: rgba(255, 255, 255, 0.06) !important;
-  border-color: rgba(255, 255, 255, 0.12) !important;
+  background: rgba(255, 255, 255, 0.05) !important;
+  border-color: rgba(255, 255, 255, 0.10) !important;
   color: rgba(226, 236, 250, 0.78) !important;
+  border-radius: 12px;
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+}
+/* 工具条按钮（周报/知识关联）与快捷 chips：玻璃 pill */
+.space-shell .bar-btn {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.05)) !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  color: rgba(226, 236, 250, 0.82) !important;
+  border-radius: 999px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 6px 16px -10px rgba(0, 0, 0, 0.5) !important;
+  -webkit-backdrop-filter: blur(6px) saturate(1.4);
+  backdrop-filter: blur(6px) saturate(1.4);
+}
+.space-shell .bar-btn:hover {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.20), rgba(255, 255, 255, 0.10)) !important;
+  color: #f2f6ff !important;
+}
+.space-shell .bar-btn.on { color: #dbe7ff !important; border-color: rgba(255, 255, 255, 0.30) !important; }
+.space-shell .qa,
+.space-shell .sug {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.10), rgba(255, 255, 255, 0.04)) !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  color: rgba(226, 236, 250, 0.85) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12) !important;
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+}
+.space-shell .qa:hover,
+.space-shell .sug:hover {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0.08)) !important;
+  color: #f2f6ff !important;
+}
+/* 输入区：玻璃卡；与消息列同宽居中，消除输入框与气泡列错位 */
+.space-shell .composer-wrap { width: 100%; max-width: 876px; margin: 0 auto; }
+.space-shell .composer {
+  background: linear-gradient(180deg, rgba(30, 36, 52, 0.55), rgba(15, 21, 34, 0.45)) !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  border-radius: 16px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10), 0 14px 32px -20px rgba(0, 0, 0, 0.55) !important;
+  -webkit-backdrop-filter: blur(10px) saturate(1.4);
+  backdrop-filter: blur(10px) saturate(1.4);
+}
+.space-shell .composer textarea { background: transparent !important; border: 0 !important; box-shadow: none !important; }
+/* 全局 glass.css 的 button 玻璃配方（渐变底 + rim + 999px）会漏进对话页的
+   行内按钮（会话条目 / 执行过程头 / 重新生成），读作一块块灰 slab。
+   这里逐类中和：列表项保持纯文字条目，过程头保持透明行，链接保持链接。 */
+.space-shell .conv-item {
+  background: none !important;
+  border: 1px solid transparent !important;
+  border-radius: 12px !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
+}
+.space-shell .conv-item:hover { background: rgba(255, 255, 255, 0.06) !important; }
+.space-shell .conv-item.on {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.07)) !important;
+  border-color: rgba(255, 255, 255, 0.22) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14) !important;
+}
+.space-shell .trace-head, .space-shell .flow-head {
+  background: none !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
+}
+.space-shell .ai-trace li {
+  background: rgba(255, 255, 255, 0.05) !important;
+  border: 1px solid rgba(255, 255, 255, 0.10) !important;
+  border-radius: 10px !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+}
+.space-shell .regen-link {
+  background: none !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
+  color: rgba(226, 236, 250, 0.55) !important;
+  padding: 0 2px;
+  text-decoration: underline dotted rgba(226, 236, 250, 0.35);
+  text-underline-offset: 3px;
 }
 
 /* ---------------------------------------------------------------- 10. 表格 */

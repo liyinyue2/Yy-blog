@@ -20,6 +20,8 @@ import './styles/glass-tokens.css'
 import './styles/liquid-glass.css'
 /* 智序空间浅蓝淡紫液态玻璃最终视觉层：覆盖深色层，必须最后加载 */
 import './styles/space-light.css'
+/* MagicBento 卡片玻璃配方：覆盖组件 inline 主题变量（仅 .mb-glass 作用域） */
+import './styles/magic-bento-glass.css'
 
 /* 启动即应用主题偏好（界面设置里写入），避免首帧闪白 */
 try {

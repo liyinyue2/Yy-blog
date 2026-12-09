@@ -1,9 +1,10 @@
 <script setup>
 /**
- * 工作台 —— 数字空间首页 · v1.0 Liquid Glass 双列布局
+ * 工作台 —— 数字空间首页 · v2.0 MagicBento 便当格（Liquid Glass）
  *
- * 左列：欢迎语 / 我的状态 / 当前时间 / 快捷启动（+最近访问）
- * 右列：待办事项 / 待处理提醒 / 番茄钟 / 新闻资讯（真实 RSS）
+ * 单个 MagicBento 4×6 便当格（vendored 自 vue-bits，MIT）取代旧双列 GlassCard 布局：
+ * 番茄钟 / 我的状态 / 时钟 / 待处理提醒 / 待办 / 新闻 / 站内入口 / 内容动态 / 快捷启动 / 最近访问，
+ * 全部 widget 与数据源保留；每个 widget 的 markup 位于 <template #序号> 插槽（序号 = BENTO_ITEMS 顺序）。
  *
  * 数据全部来自现有接口（stats / todos / alerts / pomodoro / news 代理），
  * "本月完成"按 todos.completed_at 现算，无任何假数据。
@@ -13,7 +14,7 @@ import { useRouter } from 'vue-router'
 import { api, asList, errOf } from '../api/client'
 import { projectStatusLabel } from '../constants'
 import PomodoroCard from '../components/PomodoroCard.vue'
-import GlassCard from '../components/vue-bits/GlassCard.vue'
+import MagicBento from '../components/vue-bits/MagicBento.vue'
 import GlassButton from '../components/vue-bits/GlassButton.vue'
 import GlassSurface from '../components/vue-bits/GlassSurface.vue'
 import GlassShortcut from '../components/glass/GlassShortcut.vue'
@@ -212,240 +213,255 @@ onBeforeUnmount(() => {
   clearInterval(clockTimer)
   document.removeEventListener('visibilitychange', onVisible)
 })
+
+/* MagicBento 便当格：items 顺序 = 插槽序号（#0-#9），colSpan/rowSpan 为占格。
+   4 列 × 6 行恰好排满（grid-auto-flow: row dense 回填空洞）：
+   r1-2 番茄钟(2×2) + 我的状态(2×1) + 时钟(2×1)
+   r3-4 提醒 / 待办 / 新闻 / 快捷启动（各 1×2，快捷启动由 dense 回填到 r3-4 第 4 列）
+   r5-6 站内入口(2×1) + 内容动态(2×2)；r6 最近访问(2×1) */
+const BENTO_ITEMS = [
+  { id: 'pomo', colSpan: 2, rowSpan: 2 },
+  { id: 'stats', colSpan: 2 },
+  { id: 'clock', colSpan: 2 },
+  { id: 'alerts', rowSpan: 2 },
+  { id: 'todos', rowSpan: 2 },
+  { id: 'news', rowSpan: 2 },
+  { id: 'entry', colSpan: 2 },
+  { id: 'feed', colSpan: 2, rowSpan: 2 },
+  { id: 'quick', rowSpan: 2 },
+  { id: 'recent', colSpan: 2 },
+]
 </script>
 
 <template>
   <section class="dash">
     <p v-if="failed.length" class="dash-warn">数据未取到：{{ failed.join('、') }}（其余组件不受影响）</p>
 
-    <div class="dash-cols">
-      <!-- ============ 左列 ============ -->
-      <div class="dash-left">
-        <!-- 欢迎语：参考稿里是直接压在背景上的文字，没有卡片底板 -->
         <div class="hello">
           <h2>{{ greeting }}<span class="hello-wave" aria-hidden="true">👋</span></h2>
           <p>在代码与热爱之间，探索更大的世界 · Y's Space</p>
         </div>
 
-        <!-- 我的状态 -->
-        <GlassCard class="widget stat-card">
-          <h3><i class="h-ico" style="color:#6366f1"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></i>我的状态</h3>
-          <div class="stats-row" v-if="stats">
-            <div class="stat">
-              <span class="stat-ico gl-stat-ico" style="color:#6366f1"><svg viewBox="0 0 24 24"><path d="M7 3h7l4 4v14H7zM14 3v4h4M10 12h5M10 16h5"/></svg></span>
-              <b>{{ stats.articles }}</b><em>文章</em>
-            </div>
-            <div class="stat">
-              <span class="stat-ico gl-stat-ico" style="color:#0ea5e9"><svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg></span>
-              <b>{{ stats.views }}</b><em>总阅读</em>
-            </div>
-            <div class="stat">
-              <span class="stat-ico gl-stat-ico" style="color:#10b981"><svg viewBox="0 0 24 24"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H6l-3 2v-6.5A7.5 7.5 0 1 1 20 11.5z"/></svg></span>
-              <b>{{ stats.messages }}</b><em>留言</em>
-            </div>
-            <div class="stat">
-              <span class="stat-ico gl-stat-ico" style="color:#f59e0b"><svg viewBox="0 0 24 24"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 20a7.5 7.5 0 0 1 15 0"/></svg></span>
-              <b>{{ stats.subscribers }}</b><em>订阅者</em>
-            </div>
-            <div class="stat">
-              <span class="stat-ico gl-stat-ico" style="color:#22c55e"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 2.5 2.5L16 9"/></svg></span>
-              <b>{{ doneThisMonth }}</b><em>本月完成</em>
-            </div>
-          </div>
-          <p v-else class="hint">正在加载…</p>
-        </GlassCard>
-
-        <!-- 当前时间：数字 + 模拟指针钟 -->
-        <GlassCard class="widget clock-card">
-          <div class="clock-face">
-            <b>{{ hhmm }}</b>
-            <span>{{ dateLine }}</span>
-            <div class="clock-meta">
-              <span>今日专注 <b>{{ todayFocus }}</b> 分钟</span>
-              <span v-if="alertTotal">待处理提醒 <b>{{ alertTotal }}</b> 条</span>
-            </div>
-          </div>
-          <div class="analog-clock" aria-hidden="true">
-            <span class="hand hour" :style="{ transform: `rotate(${hrAngle}deg)` }"></span>
-            <span class="hand minute" :style="{ transform: `rotate(${minAngle}deg)` }"></span>
-            <span class="hand second" :style="{ transform: `rotate(${secAngle}deg)` }"></span>
-            <i class="clock-pin"></i>
-          </div>
-        </GlassCard>
-
-        <!-- 快捷启动：参考稿是 8 个图标的一行双排。
-             站内入口与最近访问原本塞在这张卡里，把卡撑到 414px 高、首屏放不下，
-             已移到下方「更多」区，入口一个不少。 -->
-        <GlassCard class="widget">
-          <div class="al-head">
-            <h3><i class="h-ico" style="color:#f59e0b"><svg viewBox="0 0 24 24"><path d="m13 2-9 12h7l-1 8 10-13h-7z"/></svg></i>快捷启动</h3>
-            <router-link to="/space/bookmarks" class="al-more">自定义</router-link>
-          </div>
-          <div class="qs-grid">
-            <GlassShortcut v-for="q in QUICK_SITES" :key="q.label" plain
-                           :label="q.label" :href="q.to" :icon="q.icon" />
-          </div>
-        </GlassCard>
-      </div>
-
-      <!-- ============ 右列 ============ -->
-      <div class="dash-right">
-        <!-- 待办事项：首屏 5 条，其余走「更多」——参考稿同样是短列表 -->
-        <GlassCard class="widget">
-          <div class="al-head">
-            <h3><i class="h-ico" style="color:#8b5cf6"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18m-4 9 2.5 2.5L16 9"/></svg></i>待办事项</h3>
-            <router-link to="/space/todos" class="al-more">更多 ›</router-link>
-          </div>
-          <ul class="todo-list">
-            <li v-for="t in todos.slice(0, 5)" :key="t.id">
-              <GlassSurface class="tick" :class="{ on: t.done }" :width="19" :height="19"
-                            :border-radius="6" :border-width="0.16" :blur="3" :opacity="0.93"
-                            :brightness="50" :background-opacity="0" :saturation="1.1"
-                            :refraction="false"
-                            :red-offset="0" :green-offset="0" :blue-offset="0" role="button"
-                            :aria-label="t.done ? '标记未完成' : '标记完成'"
-                            @click="toggleTodo(t)">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5 10 17l9-10"/></svg>
-              </GlassSurface>
-              <span :class="{ done: t.done }">{{ t.content }}</span>
-              <em class="g-tag" :class="'p-' + priorityOf(t.priority).tone">{{ priorityOf(t.priority).label }}</em>
-              <em v-if="t.due" class="g-tag">{{ t.due }}</em>
-            </li>
-            <li v-if="!todos.length && !loading" class="hint">暂无待办，去「工具箱 → 待办事项」添加。</li>
-          </ul>
-        </GlassCard>
-
-        <!-- 新闻资讯（真实 RSS） -->
-        <GlassCard class="widget news-card">
-          <div class="al-head">
-            <h3><i class="h-ico" style="color:#ef4444"><svg viewBox="0 0 24 24"><path d="M12 22c4.5 0 7-3.2 7-7.2 0-3-1.6-5.5-4.2-8.3-.1 2.5-1.2 3.6-2.2 4.2C12.8 6.2 10 3 8.2 2 8.5 6.5 5 9.5 5 14.8 5 19 7.8 22 12 22Z"/></svg></i>新闻资讯</h3>
-            <a href="https://news.qq.com" target="_blank" rel="noopener" class="al-more">更多 ›</a>
-          </div>
-          <ul class="news-list">
-            <li v-for="(n, i) in news.slice(0, 6)" :key="i">
-              <span class="news-dot" aria-hidden="true"></span>
-              <a :href="n.link" target="_blank" rel="noopener" :title="n.title">{{ n.title }}</a>
-              <span class="news-date">{{ fmtNewsDate(n.date) }}</span>
-            </li>
-            <li v-if="!news.length" class="hint">{{ newsFailed ? '新闻源暂时不可用（不影响其它功能）' : '正在加载…' }}</li>
-          </ul>
-        </GlassCard>
-      </div>
-    </div>
-
-    <!-- ============ 首屏之下 ============
-         参考稿首屏只有 5 张卡。其余面板移到这里，滚动即可到达，
-         功能入口一个不少，也不会把首屏撑成普通后台。 -->
-    <section class="dash-extra" aria-label="更多面板">
-      <!-- 待处理提醒 -->
-      <GlassCard class="widget alerts-widget">
-        <div class="al-head">
-          <h3><i class="h-ico" style="color:#f59e0b"><svg viewBox="0 0 24 24"><path d="M12 3a5.5 5.5 0 0 0-5.5 5.5c0 4-1.5 5.5-1.5 5.5h14s-1.5-1.5-1.5-5.5A5.5 5.5 0 0 0 12 3zM10 18a2 2 0 0 0 4 0"/></svg></i>待处理提醒</h3>
-          <router-link to="/space/alerts" class="al-more">更多 ›</router-link>
+    <!-- 2026-12-09 全局折射开关（用户裁决：开=全局开含滚动中、不做滚动隐藏）：
+         界面设置开/关写 localStorage.refraction，GlassSurface 全局读取决定折射是否生效；
+         本网格恒传 :refraction="true"，实际生效与否由全局开关控制。
+         数据与裁决见 docs/UI-液态玻璃按钮标签规范.md。 -->
+    <MagicBento
+      class="mb-glass"
+      :items="BENTO_ITEMS"
+      :columns="4"
+      :row-height="170"
+      :gap="12"
+      :radius="20"
+      :refraction="true"
+      :intro="true"
+      :enable-spotlight="true"
+      :enable-border-glow="true"
+      :enable-stars="false"
+      :enable-tilt="false"
+      :enable-magnetism="false"
+    >
+      <template #0>
+        <div class="w-pomo">
+            <h3><i class="h-ico" style="color:#ef4444"><svg viewBox="0 0 24 24"><path d="M12 8a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM12 5V3M9 2h6M12 11v4h3"/></svg></i>番茄钟</h3>
+            <PomodoroCard @completed="onPomo" />
+            <p class="hint">今日专注 {{ todayFocus }} 分钟</p>
         </div>
-        <div class="al-summary">
-          <span class="al-total">总计 <b>{{ alertTotal }}</b></span>
-          <span class="al-stat lv-high">高 <b>{{ alertCounts.high }}</b></span>
-          <span class="al-stat lv-medium">中 <b>{{ alertCounts.medium }}</b></span>
-          <span class="al-stat lv-info">提示 <b>{{ alertCounts.info }}</b></span>
+      </template>
+      <template #1>
+        <div class="w-stats">
+            <h3><i class="h-ico" style="color:#6366f1"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></i>我的状态</h3>
+            <div class="stats-row" v-if="stats">
+              <div class="stat">
+                <span class="stat-ico gl-stat-ico" style="color:#6366f1"><svg viewBox="0 0 24 24"><path d="M7 3h7l4 4v14H7zM14 3v4h4M10 12h5M10 16h5"/></svg></span>
+                <b>{{ stats.articles }}</b><em>文章</em>
+              </div>
+              <div class="stat">
+                <span class="stat-ico gl-stat-ico" style="color:#0ea5e9"><svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg></span>
+                <b>{{ stats.views }}</b><em>总阅读</em>
+              </div>
+              <div class="stat">
+                <span class="stat-ico gl-stat-ico" style="color:#10b981"><svg viewBox="0 0 24 24"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H6l-3 2v-6.5A7.5 7.5 0 1 1 20 11.5z"/></svg></span>
+                <b>{{ stats.messages }}</b><em>留言</em>
+              </div>
+              <div class="stat">
+                <span class="stat-ico gl-stat-ico" style="color:#f59e0b"><svg viewBox="0 0 24 24"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 20a7.5 7.5 0 0 1 15 0"/></svg></span>
+                <b>{{ stats.subscribers }}</b><em>订阅者</em>
+              </div>
+              <div class="stat">
+                <span class="stat-ico gl-stat-ico" style="color:#22c55e"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 2.5 2.5L16 9"/></svg></span>
+                <b>{{ doneThisMonth }}</b><em>本月完成</em>
+              </div>
+            </div>
+            <p v-else class="hint">正在加载…</p>
         </div>
-        <ul class="al-list">
-          <li v-for="a in recentAlerts" :key="a.id">
-            <div class="al-line">
-              <span class="al-lv" :class="'lv-' + (LEVELS[a.level] ? a.level : 'info')">{{ levelLabel(a.level) }}</span>
-              <span class="al-title" :title="a.title">{{ a.title }}</span>
+      </template>
+      <template #2>
+        <div class="clock-card">
+            <div class="clock-face">
+              <b>{{ hhmm }}</b>
+              <span>{{ dateLine }}</span>
+              <div class="clock-meta">
+                <span>今日专注 <b>{{ todayFocus }}</b> 分钟</span>
+                <span v-if="alertTotal">待处理提醒 <b>{{ alertTotal }}</b> 条</span>
+              </div>
             </div>
-            <div class="al-meta">
-              <span>{{ projectName(a.project_id) }}</span>
-              <span>{{ fmtTime(a.created_at) }}</span>
-              <GlassSurface class="al-dismiss" :width="56" :height="24" :border-radius="8"
-                            :border-width="0.14" :blur="3" :opacity="0.93" :brightness="50"
-                            :background-opacity="0" :saturation="1.1"
-                            :refraction="false"
-                            :red-offset="0" :green-offset="0" :blue-offset="0"
-                            role="button"
-                            @click="!dismissingAlert && dismissAlert(a)">{{ dismissingAlert === a.id ? '忽略中…' : '忽略' }}</GlassSurface>
+            <div class="analog-clock" aria-hidden="true">
+              <span class="hand hour" :style="{ transform: `rotate(${hrAngle}deg)` }"></span>
+              <span class="hand minute" :style="{ transform: `rotate(${minAngle}deg)` }"></span>
+              <span class="hand second" :style="{ transform: `rotate(${secAngle}deg)` }"></span>
+              <i class="clock-pin"></i>
             </div>
-          </li>
-          <li v-if="!recentAlerts.length && !loading" class="hint al-empty">暂无风险提醒</li>
-        </ul>
-        <p v-if="alertErr" class="al-err">{{ alertErr }}</p>
-      </GlassCard>
-
-      <!-- 番茄钟 -->
-      <GlassCard class="widget">
-        <h3><i class="h-ico" style="color:#ef4444"><svg viewBox="0 0 24 24"><path d="M12 8a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM12 5V3M9 2h6M12 11v4h3"/></svg></i>番茄钟</h3>
-        <PomodoroCard @completed="onPomo" />
-        <p class="hint">今日专注 {{ todayFocus }} 分钟</p>
-      </GlassCard>
-
-      <!-- 内容动态 -->
-      <GlassCard class="widget">
-        <h3><i class="h-ico" style="color:#0ea5e9"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg></i>内容动态</h3>
-        <div class="feed">
-          <div>
-            <h4>最近更新的文章</h4>
-            <ul>
-              <li v-for="a in recentArticles" :key="a.slug">{{ a.title }}<span>{{ a.date }}</span></li>
-              <li v-if="!recentArticles.length" class="hint">还没有文章。</li>
+        </div>
+      </template>
+      <template #3>
+        <div class="w-alerts">
+            <div class="al-head">
+              <h3><i class="h-ico" style="color:#f59e0b"><svg viewBox="0 0 24 24"><path d="M12 3a5.5 5.5 0 0 0-5.5 5.5c0 4-1.5 5.5-1.5 5.5h14s-1.5-1.5-1.5-5.5A5.5 5.5 0 0 0 12 3zM10 18a2 2 0 0 0 4 0"/></svg></i>待处理提醒</h3>
+              <router-link to="/space/alerts" class="al-more">更多 ›</router-link>
+            </div>
+            <div class="al-summary">
+              <span class="al-total">总计 <b>{{ alertTotal }}</b></span>
+              <span class="al-stat lv-high">高 <b>{{ alertCounts.high }}</b></span>
+              <span class="al-stat lv-medium">中 <b>{{ alertCounts.medium }}</b></span>
+              <span class="al-stat lv-info">提示 <b>{{ alertCounts.info }}</b></span>
+            </div>
+            <ul class="al-list">
+              <li v-for="a in recentAlerts" :key="a.id">
+                <div class="al-line">
+                  <span class="al-lv" :class="'lv-' + (LEVELS[a.level] ? a.level : 'info')">{{ levelLabel(a.level) }}</span>
+                  <span class="al-title" :title="a.title">{{ a.title }}</span>
+                </div>
+                <div class="al-meta">
+                  <span>{{ projectName(a.project_id) }}</span>
+                  <span>{{ fmtTime(a.created_at) }}</span>
+                  <GlassSurface class="al-dismiss" :width="56" :height="24" :border-radius="8"
+                                :border-width="0.14" :blur="3" :opacity="0.93" :brightness="50"
+                                :background-opacity="0" :saturation="1.1"
+                                :refraction="false"
+                                :red-offset="0" :green-offset="0" :blue-offset="0"
+                                role="button"
+                                @click="!dismissingAlert && dismissAlert(a)">{{ dismissingAlert === a.id ? '忽略中…' : '忽略' }}</GlassSurface>
+                </div>
+              </li>
+              <li v-if="!recentAlerts.length && !loading" class="hint al-empty">暂无风险提醒</li>
             </ul>
-          </div>
-          <div>
-            <h4>最近留言</h4>
-            <ul>
-              <li v-for="m in recentMessages" :key="m.id">{{ m.name }}：{{ (m.content || '').slice(0, 24) }}<span>{{ (m.created_at || '').slice(5, 10) }}</span></li>
-              <li v-if="!recentMessages.length" class="hint">还没有留言。</li>
-            </ul>
-          </div>
-          <div>
-            <h4>项目</h4>
-            <ul>
-              <li v-for="p in recentProjects" :key="p.id">{{ p.name }} · {{ p.progress }}%<span>{{ projectStatusLabel(p.status) }}</span></li>
-              <li v-if="!recentProjects.length" class="hint">还没有项目。</li>
-            </ul>
-          </div>
+            <p v-if="alertErr" class="al-err">{{ alertErr }}</p>
         </div>
-      </GlassCard>
-
-      <!-- 站内入口 + 最近访问（原在快捷启动卡内） -->
-      <GlassCard class="widget">
-        <h3><i class="h-ico" style="color:#6366f1"><svg viewBox="0 0 24 24"><path d="M4 7h16v13H4zM4 7l3-4h10l3 4"/></svg></i>站内入口</h3>
-        <div class="quick">
-          <GlassButton v-for="q in QUICK" :key="q.to" class="quick-btn" plain
-                       :width="104" :height="34" :radius="11" @click="go(q.to)">{{ q.label }}</GlassButton>
+      </template>
+      <template #4>
+        <div class="w-todos">
+            <div class="al-head">
+              <h3><i class="h-ico" style="color:#8b5cf6"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18m-4 9 2.5 2.5L16 9"/></svg></i>待办事项</h3>
+              <router-link to="/space/todos" class="al-more">更多 ›</router-link>
+            </div>
+            <ul class="todo-list">
+              <li v-for="t in todos.slice(0, 5)" :key="t.id">
+                <GlassSurface class="tick" :class="{ on: t.done }" :width="19" :height="19"
+                              :border-radius="6" :border-width="0.16" :blur="3" :opacity="0.93"
+                              :brightness="50" :background-opacity="0" :saturation="1.1"
+                              :refraction="false"
+                              :red-offset="0" :green-offset="0" :blue-offset="0" role="button"
+                              :aria-label="t.done ? '标记未完成' : '标记完成'"
+                              @click="toggleTodo(t)">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5 10 17l9-10"/></svg>
+                </GlassSurface>
+                <span :class="{ done: t.done }">{{ t.content }}</span>
+                <em class="g-tag" :class="'p-' + priorityOf(t.priority).tone">{{ priorityOf(t.priority).label }}</em>
+                <em v-if="t.due" class="g-tag">{{ t.due }}</em>
+              </li>
+              <li v-if="!todos.length && !loading" class="hint">暂无待办，去「工具箱 → 待办事项」添加。</li>
+            </ul>
         </div>
-        <h3 class="mt">最近访问</h3>
-        <ul class="recent">
-          <li v-for="(r, i) in recent.slice(0, 6)" :key="i">
-            <GlassButton :width="112" :height="28" :radius="9" plain @click="go(r.to)">{{ r.label }}</GlassButton><span>{{ r.at }}</span>
-          </li>
-          <li v-if="!recent.length" class="hint">还没有访问记录。</li>
-        </ul>
-      </GlassCard>
-    </section>
+      </template>
+      <template #5>
+        <div class="w-news">
+            <div class="al-head">
+              <h3><i class="h-ico" style="color:#ef4444"><svg viewBox="0 0 24 24"><path d="M12 22c4.5 0 7-3.2 7-7.2 0-3-1.6-5.5-4.2-8.3-.1 2.5-1.2 3.6-2.2 4.2C12.8 6.2 10 3 8.2 2 8.5 6.5 5 9.5 5 14.8 5 19 7.8 22 12 22Z"/></svg></i>新闻资讯</h3>
+              <a href="https://news.qq.com" target="_blank" rel="noopener" class="al-more">更多 ›</a>
+            </div>
+            <ul class="news-list">
+              <li v-for="(n, i) in news.slice(0, 6)" :key="i">
+                <span class="news-dot" aria-hidden="true"></span>
+                <a :href="n.link" target="_blank" rel="noopener" :title="n.title">{{ n.title }}</a>
+                <span class="news-date">{{ fmtNewsDate(n.date) }}</span>
+              </li>
+              <li v-if="!news.length" class="hint">{{ newsFailed ? '新闻源暂时不可用（不影响其它功能）' : '正在加载…' }}</li>
+            </ul>
+        </div>
+      </template>
+      <template #6>
+        <div class="w-entry">
+            <h3><i class="h-ico" style="color:#6366f1"><svg viewBox="0 0 24 24"><path d="M4 7h16v13H4zM4 7l3-4h10l3 4"/></svg></i>站内入口</h3>
+            <div class="quick">
+              <GlassButton v-for="q in QUICK" :key="q.to" class="quick-btn" plain
+                           :width="104" :height="34" :radius="11" @click="go(q.to)">{{ q.label }}</GlassButton>
+            </div>
+        </div>
+      </template>
+      <template #7>
+        <div class="w-feed">
+            <h3><i class="h-ico" style="color:#0ea5e9"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg></i>内容动态</h3>
+            <div class="feed">
+              <div>
+                <h4>最近更新的文章</h4>
+                <ul>
+                  <li v-for="a in recentArticles" :key="a.slug">{{ a.title }}<span>{{ a.date }}</span></li>
+                  <li v-if="!recentArticles.length" class="hint">还没有文章。</li>
+                </ul>
+              </div>
+              <div>
+                <h4>最近留言</h4>
+                <ul>
+                  <li v-for="m in recentMessages" :key="m.id">{{ m.name }}：{{ (m.content || '').slice(0, 24) }}<span>{{ (m.created_at || '').slice(5, 10) }}</span></li>
+                  <li v-if="!recentMessages.length" class="hint">还没有留言。</li>
+                </ul>
+              </div>
+              <div>
+                <h4>项目</h4>
+                <ul>
+                  <li v-for="p in recentProjects" :key="p.id">{{ p.name }} · {{ p.progress }}%<span>{{ projectStatusLabel(p.status) }}</span></li>
+                  <li v-if="!recentProjects.length" class="hint">还没有项目。</li>
+                </ul>
+              </div>
+            </div>
+        </div>
+      </template>
+      <template #8>
+        <div class="w-quick">
+            <div class="al-head">
+              <h3><i class="h-ico" style="color:#f59e0b"><svg viewBox="0 0 24 24"><path d="m13 2-9 12h7l-1 8 10-13h-7z"/></svg></i>快捷启动</h3>
+              <router-link to="/space/bookmarks" class="al-more">自定义</router-link>
+            </div>
+            <div class="qs-grid">
+              <GlassShortcut v-for="q in QUICK_SITES" :key="q.label" plain
+                             :label="q.label" :href="q.to" :icon="q.icon" />
+            </div>
+        </div>
+      </template>
+      <template #9>
+        <div class="w-recent">
+            <h3>最近访问</h3>
+            <ul class="recent">
+              <li v-for="(r, i) in recent.slice(0, 6)" :key="i">
+                <GlassButton :width="112" :height="28" :radius="9" plain @click="go(r.to)">{{ r.label }}</GlassButton><span>{{ r.at }}</span>
+              </li>
+              <li v-if="!recent.length" class="hint">还没有访问记录。</li>
+            </ul>
+        </div>
+      </template>
+    </MagicBento>
   </section>
 </template>
 
 <style scoped>
-/* 双列布局：左 1fr / 右 1fr，窄屏回落单列 */
-.dash-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 22px; align-items: start; }
-.dash-left, .dash-right { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
-/* 右列顶部让出与问候语等高的空间，两张首卡才能像参考稿那样左右齐平。
-   128 = 问候语块高（标题 28×1.25 + 间距 9 + 副标题 17 + 下边距 38） */
-.dash-right { padding-top: 128px; }
-/* 首屏卡片内边距收紧一档：参考稿的留白比默认 .card 更紧，
-   松一点就会把快捷启动顶到 Dock 上 */
-.dash-cols .card { padding: 18px 20px; }
+/* MagicBento 便当格（2026-12-09）：单网格取代旧双列布局。
+   网格与全局样式由 MagicBento 组件提供，并重声明卡片标题样式——MagicBento
+   卡片没有 .card 类，旧 ".card h3" 及其暗色覆盖不再命中。
+   2026-12-09 用户裁决：宽屏下 1320px 上限会在右侧留空带，改为不限宽铺满内容区 */
+.magic-bento { max-width: none; }
+.dash h3 { font-size: 13.5px; font-weight: 600; color: #f2f6ff; margin: 0 0 10px; }
 
-/* 首屏之下的面板：两列，滚动可见。
-   顶部留 120px 让出悬浮 Dock 的位置，首屏只有 5 张卡 + Dock */
-.dash-extra {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 16px;
-  margin-top: 120px;
-  align-items: start;
-}
 
 /* 欢迎语：参考稿直接压在背景上，没有卡片底板。
    加一层极淡的文字辉光，保证落在城市亮部时仍然可读 */
@@ -509,11 +525,6 @@ onBeforeUnmount(() => {
 .clock-card {
   display: flex; align-items: center; justify-content: space-between; gap: 20px;
   min-height: 186px;
-}
-.clock-card::after {
-  background:
-    radial-gradient(70% 92% at 94% 14%, rgba(202, 186, 250, .18) 0%, transparent 60%),
-    radial-gradient(62% 86% at 6% 96%, rgba(170, 202, 250, .16) 0%, transparent 64%);
 }
 .clock-face b { font-size: 70px; font-weight: 700; letter-spacing: -3px; color: #262a63; font-variant-numeric: tabular-nums; line-height: 1; }
 .clock-face > span { display: block; margin-top: 12px; font-size: 12.5px; color: #5a5fa8; font-weight: 500; }
@@ -650,9 +661,6 @@ onBeforeUnmount(() => {
 .al-list li.al-empty { padding: 18px 0; border: 0; background: none; text-align: center; }
 .al-err { margin-top: 8px; font-size: 11.5px; color: var(--danger); }
 
-@media (max-width: 1080px) {
-  .dash-cols { grid-template-columns: minmax(0, 1fr); }
-}
 
 /* ---------- GlassSurface 接入后的补充 ----------
    glass-surface 内部已有 padding:.5rem（8px），会给 tick / 图标底座
@@ -672,4 +680,40 @@ onBeforeUnmount(() => {
 .quick-btn { flex: none; }
 .recent li { display: flex; align-items: center; gap: 10px; }
 .recent li > span { font-size: 11px; color: var(--ink-3); }
+
+/* ---------- MagicBento 网格适配（2026-12-09） ----------
+   便当格 1×1/2×1 可用高度仅 136px（rowHeight 170 − 2×pad 17），
+   1×2/2×2 约 318px；以下按格高压紧凑度，数值对齐 space-light.css §5/§7 的暗色配方。 */
+
+/* 状态卡 2×1：标题/图标/数字各收一档（总高 ≈133px ≤ 136px） */
+.w-stats h3 { margin-bottom: 6px; }
+.stat { gap: 5px; }
+.stat-ico { width: 22px; height: 22px; }
+.stat b { font-size: 22px; }
+
+/* 时钟卡 2×1：去掉旧 min-height:186px，填满单元格并垂直居中；数字 70→40px */
+.clock-card { flex: 1; min-height: 0; }
+.clock-face b { font-size: 40px; letter-spacing: -1.5px; }
+.clock-face > span { margin-top: 6px; }
+.clock-meta { margin-top: 8px; }
+
+/* 快捷启动 1×2：auto-fit 让窄格自动折列（最窄 116px 时 2 列 × 4 行 ≈305px ≤ 318px） */
+.qs-grid { grid-template-columns: repeat(auto-fit, minmax(46px, 1fr)); }
+
+/* 提醒卡 1×2：汇总胶囊与列表间距收紧（3 条提醒 ≈277px ≤ 318px） */
+.al-summary { gap: 6px; margin: 2px 0 8px; }
+.al-list { gap: 6px; }
+.al-list li { padding: 7px 10px; }
+
+/* 内容动态 2×2：窄格 auto-fit 折成单列后内容会超高，列表区改为填充 + 内滚动兜底 */
+.w-feed { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.feed { flex: 1; min-height: 0; overflow-y: auto; gap: 10px; }
+.feed h4 { margin-bottom: 4px; }
+.feed ul { gap: 5px; }
+.feed li { font-size: 12px; }
+
+/* 最近访问 2×1：旧单列清单改双列网格；窄格省略号防溢出 */
+.recent { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px; list-style: none; }
+.recent li { min-width: 0; }
+.recent li > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 </style>

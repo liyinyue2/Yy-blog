@@ -12,6 +12,7 @@
  */
 import { computed, onMounted, ref } from 'vue'
 import { api, errOf } from '../api/client'
+import SoapBubbleToggle from '../components/soap-bubble/vue/SoapBubbleToggle.vue'
 
 const emit = defineEmits(['close', 'saved'])
 
@@ -90,11 +91,8 @@ onMounted(load)
             <b>{{ s.label }}</b>
             <span class="as-hint">{{ s.hint }}</span>
           </div>
-          <button type="button" class="as-switch" :class="{ on: !!form[s.key] }"
-                  role="switch" :aria-checked="!!form[s.key]"
-                  @click="toggle(s.key, !form[s.key])">
-            <span class="as-knob"></span>
-          </button>
+          <SoapBubbleToggle :checked="!!form[s.key]"
+                            @update:checked="toggle(s.key, $event)" />
         </section>
 
         <section class="as-row col">
@@ -180,19 +178,6 @@ onMounted(load)
 .as-hint { display: block; margin-top: 2px; font-size: 10.5px; line-height: 1.5; color: var(--ink-3); }
 .as-hint.warn { color: var(--warn); }
 
-.as-switch {
-  position: relative; flex: none; width: 38px; height: 22px; padding: 0;
-  border: none; border-radius: 999px; cursor: pointer;
-  background: var(--gbtn-bg); box-shadow: var(--gbtn-rim);
-  transition: background .15s;
-}
-.as-switch.on { background: var(--accent); box-shadow: none; }
-.as-knob {
-  position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%;
-  background: var(--surface-raised); box-shadow: 0 1px 2px rgba(0, 0, 0, .2);
-  transition: transform .18s var(--ease);
-}
-.as-switch.on .as-knob { transform: translateX(16px); }
 
 .as-seg { display: inline-flex; gap: 4px; }
 .as-seg button {

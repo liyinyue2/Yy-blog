@@ -109,7 +109,10 @@ def _spa_shell(path: str) -> bool:
 async def http_exception_handler(request: Request, exc: StarletteHTTPException):
     if (exc.status_code == 404 and request.method == "GET"
             and not _PROD and _spa_shell(request.url.path)):
-        return FileResponse(_SPA_DIST / "index.html")
+        # 外壳 HTML 必须 no-cache：dist 保留历史 hash 产物，旧 HTML 配上仍存在的
+        # 旧 assets 会让浏览器继续跑旧界面（2026-12-09 用户验收踩坑）。
+        return FileResponse(_SPA_DIST / "index.html",
+                            headers={"Cache-Control": "no-cache"})
     detail = exc.detail
     msg = detail if isinstance(detail, str) else "请求无效"
     headers = dict(exc.headers) if exc.headers else {}
@@ -158,7 +161,8 @@ async def health() -> JSONResponse:
 if (_SPA_DIST / "index.html").exists():
     @app.get("/", include_in_schema=False)
     async def spa_home() -> FileResponse:
-        return FileResponse(_SPA_DIST / "index.html")
+        return FileResponse(_SPA_DIST / "index.html",
+                            headers={"Cache-Control": "no-cache"})
 
 
 # 开发态静态托管必须最后注册（生产由 Nginx 托管，见 deploy/nginx.conf）

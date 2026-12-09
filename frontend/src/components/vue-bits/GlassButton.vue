@@ -1,62 +1,73 @@
 <script setup>
 /**
- * GlassButton — Vue Bits GlassSurface 官方组件按钮封装
+ * GlassButton — 统一按钮组件（2026-12-09 四改：pill 回 CSS 液态玻璃）
  * ------------------------------------------------------------
- * 2026-12-08 改版：参数与外观全部交给官方组件默认值，
- * 不再手调 brightness/saturation/offset，也不再叠加白磨砂 CSS。
- * 采用官方用法示例的一组推荐值：
- *   :distortion-scale="-180"  边缘折射强度（官方默认）
- *   :displace="0.5"           轻微磨砂（官方示例）
- *   :background-opacity="0.1" 官方示例的薄霜面
- * 其余（refraction / borderWidth / blur / opacity / brightness /
- * saturation / 红绿蓝色散 0/10/20）全部走组件官方默认。
- * 内部仍渲染原生 <button>，保留事件、disabled、aria 语义。
+ * 泡膜（soap-bubble）在 pill/矩形宿主上会画出 shader 固有的内缘环，读作"内框"，
+ * 且材质 thickness/filmScale 归零被 renderer 的 tuning clamp 拦截（像素零变化），
+ * 故 pill 底座回退到 space-light.css 第 18 节批准的深色液态玻璃配方（CSS 实现）。
+ * 泡膜保留在圆形图标钮（GlassIconButton）、开关与滑杆 thumb 上——圆 silhouette 下
+ * 膜内缘贴合泡泡边，读作泡膜 rim。内部仍渲染原生 <button>，保留事件、disabled、
+ * aria 语义与 .gs-btn 业务皮肤层；plain 仅去掉 hover 抬升（性能降级位）。
  */
-import GlassSurface from './GlassSurface.vue'
-
-defineProps({
+const props = defineProps({
   width: { type: [Number, String], default: '100%' },
   height: { type: [Number, String], default: 36 },
   radius: { type: Number, default: 20 },
   type: { type: String, default: 'button' },
   disabled: { type: Boolean, default: false },
-  /**
-   * 性能降级：true 时关掉官方 SVG 折射（走毛玻璃 fallback 路径）。
-   * 用于随页面滚动的小按钮——折射在 Chromium 是软件光栅化，
-   * 滚动时每帧重算。固定门面件不传。
-   */
+  /** 性能降级：true 时去掉 hover 抬升与 backdrop 模糊的过渡开销位。 */
   plain: { type: Boolean, default: false },
-})
-defineEmits(['click'])
+});
+defineEmits(['click']);
+
+const px = (value) => (typeof value === 'number' ? value + 'px' : value);
+const hostStyle = computed(() => ({
+  width: px(props.width),
+  height: px(props.height),
+  borderRadius: px(props.radius),
+}));
+import { computed } from 'vue';
 </script>
 
 <template>
-  <GlassSurface
-    :width="width"
-    :height="height"
-    :border-radius="radius"
-    :distortion-scale="-180"
-    :displace="0.5"
-    :background-opacity="0.1"
-    :refraction="!plain"
-    class="gs-btn-wrap"
-  >
+  <div class="gs-btn-wrap" :class="{ 'is-plain': plain }" :style="hostStyle">
     <button
       :type="type"
       class="gs-btn"
       :disabled="disabled"
       @click="$emit('click', $event)"
     ><slot /></button>
-  </GlassSurface>
+  </div>
 </template>
 
 <style scoped>
 /* flex 容器内默认 flex-shrink:1 会把 width="100%" 的按钮压扁，
    这里禁用收缩，宽度完全由 width 属性决定 */
 .gs-btn-wrap { display: block; flex: none; }
-/* 内部按钮只负责命中与语义，外观全部交给 GlassSurface 的折射：
-   清空业务皮肤层（space-light.css 第 18 节 .g-btn 配方）可能
-   溢进来的背景/边框/阴影/滤镜，避免两层玻璃叠加变浑浊。 */
+/* 深色液态玻璃配方：与 space-light.css 第 18 节 .g-btn 同参（2026-12-08 批准） */
+.gs-btn-wrap {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.05));
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.18),
+    inset 0 -1px 1px rgba(0, 0, 0, 0.16),
+    0 8px 20px -10px rgba(0, 0, 0, 0.5);
+  -webkit-backdrop-filter: blur(6px) saturate(1.4);
+  backdrop-filter: blur(6px) saturate(1.4);
+  transition: background 0.25s ease, box-shadow 0.25s ease, transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.gs-btn-wrap:hover {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0.10));
+  border-color: rgba(255, 255, 255, 0.30);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.26),
+    inset 0 -1px 1px rgba(0, 0, 0, 0.12),
+    0 12px 26px -12px rgba(0, 0, 0, 0.55);
+  transform: translateY(-1px);
+}
+.gs-btn-wrap:active { transform: translateY(0) scale(0.97); }
+.gs-btn-wrap.is-plain:hover { transform: none; }
+/* 内部按钮只负责命中与语义，外观交给宿主层 */
 .gs-btn {
   width: 100%;
   height: 100%;
@@ -69,7 +80,7 @@ defineEmits(['click'])
   box-shadow: none !important;
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
-  color: inherit;
+  color: rgba(226, 236, 250, 0.82);
   font: inherit;
   font-size: 12px;
   line-height: 1;
@@ -80,15 +91,8 @@ defineEmits(['click'])
   gap: 6px;
   white-space: nowrap;
   transform: none !important;
+  position: relative;
+  z-index: 1;
 }
 .gs-btn:disabled { cursor: default; opacity: 0.6; }
-/* 组件内层自带 0.5rem 内边距，会把按钮高度吃成 (高度-16)，
-   归零后按钮才能撑满整个玻璃尺寸 */
-.gs-btn-wrap :deep(.glass-surface__content) { padding: 0; }
-/* 2026-12-08 玻璃感回归：恢复官方 fallback 毛玻璃（blur 12px）。
-   按钮数量可控，小面积 blur 代价有限；提合成层让滚动时 GPU 缓存采样。
-   GlassSurface 根元素同时挂两个类（同一元素），:deep() 后代选择器匹配不到 */
-.gs-btn-wrap.glass-surface--fallback {
-  will-change: backdrop-filter;
-}
 </style>

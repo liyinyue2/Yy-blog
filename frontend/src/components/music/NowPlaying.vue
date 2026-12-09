@@ -5,6 +5,7 @@
  */
 import { computed, onBeforeUnmount, onMounted } from 'vue'
 import { usePlayer } from '../../composables/usePlayer'
+import SoapBubbleSlider from '../../components/soap-bubble/vue/SoapBubbleSlider.vue'
 
 const emit = defineEmits(['close'])
 const player = usePlayer()
@@ -41,8 +42,8 @@ const backdropStyle = computed(() => {
   }
 })
 
-const onSeek = e => player.seek(Number(e.target.value))
-const onVolume = e => player.setVolume(Number(e.target.value))
+const onSeek = v => player.seek(Number(v))
+const onVolume = v => player.setVolume(Number(v))
 const onKey = e => { if (e.key === 'Escape') emit('close') }
 
 onMounted(() => {
@@ -98,9 +99,10 @@ onBeforeUnmount(() => {
           <div class="np-deck">
             <div class="np-progress">
               <span class="np-t">{{ fmt(s.time) }}</span>
-              <input class="np-range" type="range" min="0" :max="max || 1" step="0.1"
-                     :value="s.time" :disabled="!s.current" aria-label="播放进度"
-                     :style="{ '--p': pct + '%' }" @input="onSeek" />
+              <SoapBubbleSlider :model-value="s.time" :min="0" :max="max || 1" :step="0.1"
+                                :disabled="!s.current" label="播放进度"
+                                from="rgba(255,255,255,0.92)" to="rgba(255,255,255,0.16)"
+                                @update:model-value="onSeek" />
               <span class="np-t">{{ fmt(max) }}</span>
             </div>
 
@@ -142,9 +144,10 @@ onBeforeUnmount(() => {
                 <path d="M16.3 8.7a4.7 4.7 0 0 1 0 6.6M18.9 6.1a8.4 8.4 0 0 1 0 11.8" fill="none"
                       stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
               </svg>
-              <input class="np-range np-range--vol" type="range" min="0" max="1" step="0.01"
-                     :value="s.volume" aria-label="音量"
-                     :style="{ '--p': volumePct + '%' }" @input="onVolume" />
+              <SoapBubbleSlider :model-value="s.volume" :min="0" :max="1" :step="0.01"
+                                label="音量"
+                                from="rgba(255,255,255,0.92)" to="rgba(255,255,255,0.16)"
+                                @update:model-value="onVolume" />
             </div>
 
             <p v-if="s.error" class="np-err">{{ s.error }}</p>
@@ -180,3 +183,8 @@ onBeforeUnmount(() => {
     </div>
   </div>
 </template>
+
+<style scoped>
+/* 泡膜滑杆在 flex 行内撑满且允许收缩（组件 css min-width:7.5rem 过宽） */
+.soap-bubble-slider { flex: 1; min-width: 0; }
+</style>

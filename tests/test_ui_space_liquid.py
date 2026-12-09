@@ -100,8 +100,9 @@ def main() -> int:
           "import PixelSnow from" in snow and "paused" in snow)
 
     # ---- 组件复用 ----
-    check("搜索框复用 GlassSearchBar 并接入宿主",
-          "GlassSearchBar" in shell and "ts-glass" in shell and "@update:modelValue" in shell)
+    check("搜索框复用泡膜 SoapBubbleSearch 并接入宿主",
+          "SoapBubbleSearch" in shell and "SoapBubbleMenu" in shell
+          and "@update:modelValue" in shell and "@focusin" in shell)
     check("GlassSearchBar 源码保留 MIT 出处",
           "Liquid-Glass-Vue" in search and "MIT" in search)
     check("搜索框支持 Ctrl+K 聚焦（暴露 focus/select）",

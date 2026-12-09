@@ -2,6 +2,7 @@
 /** 底部播放器：与 usePlayer 单例共享状态；点条形区或右侧按钮展开「正在播放」大页 */
 import { computed, ref } from 'vue'
 import { usePlayer } from '../../composables/usePlayer'
+import SoapBubbleSlider from '../../components/soap-bubble/vue/SoapBubbleSlider.vue'
 import NowPlaying from './NowPlaying.vue'
 
 const player = usePlayer()
@@ -28,9 +29,12 @@ const open = () => { if (s.current || s.queue.length) expanded.value = true }
 
 <template>
   <div class="mp-bar" data-ogui-design="liquid" data-ogui-appearance="light" data-ogui-glass="sheet" role="region" aria-label="播放控制">
-    <input class="mp-edge" type="range" min="0" :max="max || 1" step="0.1"
-           :value="s.time" :disabled="!s.current" aria-label="播放进度"
-           :style="{ '--p': pct + '%' }" @input="onSeek" />
+    <div class="mp-seek">
+      <SoapBubbleSlider :model-value="s.time" :min="0" :max="max || 1" :step="0.1"
+                        :disabled="!s.current" label="播放进度"
+                        from="#1e293b" to="rgba(0,0,0,0.14)"
+                        @update:model-value="onSeek" />
+    </div>
 
     <button type="button" class="mp-now" aria-label="展开播放详情" @click="open">
       <span v-if="s.current" class="cover" :style="coverStyle(s.current.id)" aria-hidden="true">
@@ -88,9 +92,10 @@ const open = () => { if (s.current || s.queue.length) expanded.value = true }
                 stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
         </svg>
       </span>
-      <input class="mp-range vol" type="range" min="0" max="1" step="0.01"
-             :value="s.volume" aria-label="音量"
-             :style="{ '--p': volPct + '%' }" @input="onVolume" />
+      <SoapBubbleSlider :model-value="s.volume" :min="0" :max="1" :step="0.01"
+                        label="音量"
+                        from="#1e293b" to="rgba(0,0,0,0.14)"
+                        @update:model-value="onVolume" />
       <button type="button" class="mp-btn" aria-label="播放队列" @click="open">
         <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
           <path d="M4 7h11M4 12h11M4 17h7" fill="none" stroke="currentColor" stroke-width="1.8"
@@ -107,3 +112,9 @@ const open = () => { if (s.current || s.queue.length) expanded.value = true }
     </Teleport>
   </div>
 </template>
+
+<style scoped>
+/* 顶边进度线改为入流通栏行：泡膜滑杆高 44px，absolute 会遮按钮并截点击 */
+.mp-seek { grid-column: 1 / -1; }
+.mp-seek .soap-bubble-slider { min-width: 0; }
+</style>

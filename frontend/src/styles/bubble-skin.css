@@ -181,7 +181,6 @@ input[type="search"]:not(.soap-bubble-search-input)::placeholder {
   min-height: calc(100vh - 178px);
 }/* ---------------------------------------------------------------- menus */
 
-.search-pop,
 .dock-panel,
 .pl-dialog .card{
   background: var(--bsk-panel-face) !important;
@@ -192,11 +191,11 @@ input[type="search"]:not(.soap-bubble-search-input)::placeholder {
   backdrop-filter: blur(26px) saturate(1.6) !important;
   color: var(--ink, inherit);
 }
-.search-pop .pop-item {
+.soap-bubble-menu-body .pop-item {
   border-radius: 999px;
   transition: background .16s ease;
 }
-.search-pop .pop-item:hover {
+.soap-bubble-menu-body .pop-item:hover {
   background: rgba(255, 255, 255, .10);
 }
 
@@ -316,7 +315,7 @@ input[type="range"]:not(.soap-bubble-slider-input)::-moz-range-thumb {
   button:not(.soap-bubble-button):not(.soap-bubble-icon-button):not(.soap-bubble-toggle),
   .ts-field,
   input[type="search"]:not(.soap-bubble-search-input),
-  .search-pop,
+  .soap-bubble-menu-panel,
   .dock-panel {
     background: var(--bsk-solid) !important;
     -webkit-backdrop-filter: none !important;
@@ -324,4 +323,16 @@ input[type="range"]:not(.soap-bubble-slider-input)::-moz-range-thumb {
   }
 }
 
+
 } /* end @scope (.bubble-skin) */
+
+/* 泡膜搜索字段顶层覆盖（不进 @scope，避免嵌套块括号风险）：space-light.css:849
+   的 input 通配 !important（0,4,1）会给泡膜搜索框画 1px 边框 + 内阴影，在 pill
+   里形成一圈内小框；双类名抬到 (0,5,1) 稳压。泡膜字段本身应全透。 */
+.space-shell.bubble-skin .top-search input.soap-bubble-search-input.soap-bubble-search-input,
+.space-shell.bubble-skin .top-search input.soap-bubble-search-input.soap-bubble-search-input:focus {
+  border: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  border-radius: 0 !important;
+}

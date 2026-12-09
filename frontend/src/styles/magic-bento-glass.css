@@ -1,0 +1,40 @@
+/* ============================================================
+   MagicBento × 液态玻璃 —— /space 工作台卡片配方（2026-12-09）
+   组件来源：vue-bits MagicBento by DavidHDev（MIT），vendored 于
+   src/components/vue-bits/MagicBento.vue。
+   MagicBento 的 THEMES 以 inline style 写在 .magic-bento 根元素上，
+   普通 CSS 覆盖不了，因此这里全部变量用 !important 压过 inline style。
+   数值对齐 styles/space-light.css 第 5 节卡片配方（暗色液态玻璃）。
+   ============================================================ */
+
+.mb-glass {
+  /* 卡面：液态玻璃渐变（替代组件默认实色 surface） */
+  --mb-surface: linear-gradient(180deg, rgba(30, 36, 52, 0.5) 0%, rgba(15, 21, 34, 0.42) 100%) !important;
+  /* 描边与高光 */
+  --mb-edge: rgba(255, 255, 255, 0.09) !important;
+  --mb-highlight: rgba(255, 255, 255, 0.14) !important;
+  /* --mb-shadow 沿用组件默认，不覆盖 */
+  /* 内嵌小块（tile）配方 */
+  --mb-tile: linear-gradient(180deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.03)) !important;
+  --mb-tile-edge: rgba(255, 255, 255, 0.09) !important;
+  --mb-tile-highlight: rgba(255, 255, 255, 0.14) !important;
+  /* 凹槽（well）配方 */
+  --mb-well: rgba(255, 255, 255, 0.03) !important;
+  --mb-well-edge: rgba(255, 255, 255, 0.06) !important;
+  /* 墨色阶 */
+  --mb-ink: #e8eefc !important;
+  --mb-muted: rgba(232, 238, 252, 0.62) !important;
+  --mb-faint: rgba(232, 238, 252, 0.32) !important;
+  --mb-line: rgba(232, 238, 252, 0.1) !important;
+  /* 次级色与其上的墨色 */
+  --mb-secondary: #9fb0cc !important;
+  --mb-secondary-ink: #10141c !important;
+}
+
+/* refraction 模式（:refraction="true" → 卡片 [data-refract] 背景透明，
+   玻璃质感由卡内 GlassSurface 层提供）时，卡片自身的 backdrop blur
+   仍保留作底，数值与 space-light.css 第 5 节一致。 */
+.mb-glass .magic-bento__card {
+  backdrop-filter: blur(10px) saturate(1.4);
+  -webkit-backdrop-filter: blur(10px) saturate(1.4);
+}

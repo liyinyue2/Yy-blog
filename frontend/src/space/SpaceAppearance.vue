@@ -9,6 +9,12 @@ const MODES = [
   { v: 'dark', label: '深色' },
 ]
 const mode = ref('auto')
+import { refractOn, setRefract } from '../glass/refraction.js';
+
+const REFRACT = [
+  { v: 'on', label: '开' },
+  { v: 'off', label: '关' },
+]
 const sysDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)')
 
 const apply = v => {
@@ -38,6 +44,15 @@ onMounted(() => {
                 :class="{ 'is-active': mode === m.v }" @click="pick(m.v)">{{ m.label }}</button>
       </div>
       <p class="hint mt">深色基于同一套玻璃 token 反向取值：底、文字、玻璃填充与描边都会切换，选中球同理。</p>
+    </div>
+
+    <div class="card">
+      <h3>玻璃折射</h3>
+      <div class="seg" v-slide-ball>
+        <button v-for="m in REFRACT" :key="m.v" type="button" class="chip"
+                :class="{ 'is-active': refractOn === (m.v === 'on') }" @click="setRefract(m.v === 'on')">{{ m.label }}</button>
+      </div>
+      <p class="hint mt">开：全站玻璃面（首页便当格、各页卡片、抽屉）折射常开，滚动中也保持。关：全站玻璃面走磨砂 plain 玻璃。切换即时全站生效。</p>
     </div>
   </section>
 </template>

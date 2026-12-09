@@ -64,7 +64,7 @@ def main() -> int:
     check("搜索栏与输入框覆盖",
           ".ts-field" in css and 'input[type="search"]' in css
           and ".soap-bubble-search-input" in css)
-    check("菜单/弹出层覆盖", ".search-pop" in css and ".dock-panel" in css)
+    check("菜单/弹出层覆盖", ".soap-bubble-menu-body" in css and ".dock-panel" in css)
     check("开关覆盖", ".as-switch" in css and ".as-knob" in css
           and "translateX(22px)" in css)
     check("滑块覆盖", 'input[type="range"]' in css
