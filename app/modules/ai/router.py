@@ -22,7 +22,7 @@ from app.core.database import db
 from app.core.ratelimit import client_ip, rate_hit
 from app.core.security import require_admin
 from app.modules.ai import actions as action_store
-from app.modules.ai import config_store, context, engine
+from app.modules.ai import config_store, context, engine, personas
 from app.modules.ai.tools import registry
 
 router = APIRouter(prefix="/api/space/ai", tags=["ai"])
@@ -49,6 +49,16 @@ class ChatBody(BaseModel):
 
 class ProactiveBody(BaseModel):
     event_id: int = Field(ge=1)
+
+
+class PersonaBody(BaseModel):
+    name: str = Field(default="", max_length=60)
+    system_prompt: str = Field(default="", max_length=4000)
+    tool_allowlist: str = Field(default="", max_length=1000)
+
+
+class PersonaAssignBody(BaseModel):
+    persona_id: int = Field(default=0, ge=0)
 
 
 def _resolve_regenerate(conn, cid: int, mid: int) -> tuple[int, int]:
@@ -102,7 +112,7 @@ def _get_conversation(cid: int):
 @router.get("/conversations")
 def list_conversations(user: dict = Depends(require_admin)):
     rows = db.conn().execute(
-        """SELECT c.id, c.title, c.created_at, c.updated_at,
+        """SELECT c.id, c.title, c.created_at, c.updated_at, c.persona_id,
                   (SELECT COUNT(*) FROM ai_messages m WHERE m.conversation_id = c.id) AS message_count
            FROM ai_conversations c ORDER BY c.updated_at DESC, c.id DESC LIMIT 100""").fetchall()
     return [dict(r) for r in rows]
@@ -128,6 +138,61 @@ def delete_conversation(cid: int, request: Request, user: dict = Depends(require
     conn.commit()
     audit_log("ai-conversation-delete", f"id={cid}", client_ip(request), user=user["username"])
     return {"ok": True, "deleted": cid}
+
+
+# ---------- 智能体角色（S3 增量6：persona CRUD + 会话指派） ----------
+
+@router.get("/personas/tools")
+def list_persona_tools(user: dict = Depends(require_admin)):
+    """persona 工具候选集 = 当前暴露集（供管理页勾选）。"""
+    return registry.names()
+
+
+@router.get("/personas")
+def list_personas(user: dict = Depends(require_admin)):
+    return personas.list_personas()
+
+
+@router.post("/personas")
+def create_persona(body: PersonaBody, request: Request, user: dict = Depends(require_admin)):
+    try:
+        p = personas.create_persona(body.name, body.system_prompt, body.tool_allowlist,
+                                    user=user["username"], ip=client_ip(request))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    return {"ok": True, "persona": p}
+
+
+@router.put("/personas/{pid}")
+def update_persona(pid: int, body: PersonaBody, request: Request, user: dict = Depends(require_admin)):
+    try:
+        p = personas.update_persona(pid, name=body.name, system_prompt=body.system_prompt,
+                                    tool_allowlist=body.tool_allowlist,
+                                    user=user["username"], ip=client_ip(request))
+    except KeyError:
+        raise HTTPException(status_code=404, detail="角色不存在")
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    return {"ok": True, "persona": p}
+
+
+@router.delete("/personas/{pid}")
+def delete_persona(pid: int, request: Request, user: dict = Depends(require_admin)):
+    try:
+        personas.delete_persona(pid, user=user["username"], ip=client_ip(request))
+    except KeyError:
+        raise HTTPException(status_code=404, detail="角色不存在")
+    return {"ok": True, "deleted": pid}
+
+
+@router.put("/conversations/{cid}/persona")
+def set_conversation_persona(cid: int, body: PersonaAssignBody, request: Request,
+                             user: dict = Depends(require_admin)):
+    try:
+        personas.assign_persona(cid, body.persona_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="对话或角色不存在")
+    return {"ok": True, "conversation_id": cid, "persona_id": body.persona_id}
 
 
 @router.post("/conversations/{cid}/proactive")
@@ -430,8 +495,23 @@ def chat(body: ChatBody, request: Request, user: dict = Depends(require_admin)):
     # 若仍把工具名写进提示词，模型会以为自己能查库/写入并声称已执行。
     agent_on = settings.AGENT_ENABLED and bool(registry.names())
     tool_names = registry.names() if agent_on else []
+    # S3 增量6：会话绑定 persona 时，工具子集取 persona ∩ 暴露集（空 allowlist=全部），
+    # 角色系统提示 prepend 为独立 system 消息；persona 读取失败按无角色降级，绝不打挂聊天。
+    persona = None
+    prow = conn.execute("SELECT persona_id FROM ai_conversations WHERE id = ?",
+                       (body.conversation_id,)).fetchone()
+    if prow and prow["persona_id"]:
+        try:
+            persona = personas.get_persona(int(prow["persona_id"]))
+        except KeyError:
+            persona = None
+    if agent_on and persona:
+        tool_names = personas.effective_tools(persona)
     upstream_messages = context.build_messages(list(reversed(history)), tool_names,
                                                memories=memos, reply_style=style)
+    if persona and (persona["system_prompt"] or "").strip():
+        upstream_messages = [{"role": "system", "content": persona["system_prompt"].strip()}] \
+                            + upstream_messages
 
     def event_stream():
         full: list[str] = []

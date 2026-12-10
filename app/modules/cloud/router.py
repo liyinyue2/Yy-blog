@@ -200,3 +200,41 @@ def cloud_delete(fid: int, request: Request, user: dict = Depends(require_admin)
     conn.commit()
     audit_log("cloud-delete", row["original_name"], client_ip(request), user=user["username"])
     return {"ok": True, "deleted": row["original_name"]}
+
+
+IMAGE_MIMES = {"image/png", "image/jpeg", "image/webp", "image/gif"}
+
+
+@router.get("/cloud/thumb/{fid}")
+def cloud_thumb(fid: int, user: dict = Depends(require_admin)):
+    '''图片缩略图（S3 媒体库）：首次请求用 Pillow 生成 320px webp 并缓存到
+    uploads/cloud/thumbs/；非图片 415、文件丢失 404、解析失败 422。'''
+    conn = db.conn()
+    row = conn.execute("SELECT uuid_name, mime FROM files WHERE id = ?", (fid,)).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="文件不存在")
+    if (row["mime"] or "") not in IMAGE_MIMES:
+        raise HTTPException(status_code=415, detail="非图片文件没有缩略图")
+    root = (settings.UPLOAD_DIR / "cloud").resolve()
+    dest = (root / row["uuid_name"]).resolve()
+    if not dest.is_relative_to(root) or not dest.exists():
+        raise HTTPException(status_code=404, detail="文件已丢失")
+    try:
+        from PIL import Image, ImageOps
+    except ImportError:
+        raise HTTPException(status_code=500, detail="缩略图服务不可用：未安装 Pillow")
+    thumb_dir = root / "thumbs"
+    thumb_dir.mkdir(parents=True, exist_ok=True)
+    tpath = thumb_dir / (row["uuid_name"] + ".webp")
+    if not tpath.exists():
+        try:
+            with Image.open(dest) as im:
+                im = ImageOps.exif_transpose(im)
+                im.thumbnail((320, 320))
+                im.save(tpath, "WEBP", quality=82)
+        except HTTPException:
+            raise
+        except Exception:
+            raise HTTPException(status_code=422, detail="图片解析失败，未生成缩略图")
+    return FileResponse(tpath, media_type="image/webp",
+                        headers={"Cache-Control": "no-store"})

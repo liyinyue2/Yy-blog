@@ -1,7 +1,7 @@
 {
   "name": "ys-blog-frontend",
   "private": true,
-  "version": "5.0.0",
+  "version": "5.1.0-glass",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -12,6 +12,7 @@
     "html-to-image": "1.11.13",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "thinking-orbs": "^0.3.2",
     "three": "^0.187.0",
     "vue": "^3.5.44",
     "vue-router": "^4.6.4"

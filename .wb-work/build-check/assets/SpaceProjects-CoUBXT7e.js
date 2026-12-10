@@ -1,0 +1,1 @@
+import{T as e,c as t}from"./runtime-core.esm-bundler--YRM2Tmy.js";import{r as n}from"./index-D6WeliKr.js";var r={__name:`SpaceProjects`,setup(r){return(r,i)=>(e(),t(n))}};export{r as default};

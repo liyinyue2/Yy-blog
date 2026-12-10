@@ -15,11 +15,13 @@ P2.6 新增：AI 处理建议 `GET /{project_id}/advice`（10 分钟指纹缓存
 import asyncio
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from app.core.security import require_admin
 from app.modules.plans import adjust, advice, alerts, analysis
+from app.core.audit import audit_log
+from app.core.ratelimit import client_ip
 from app.modules.plans import service as plan_service
 
 logger = logging.getLogger(__name__)
@@ -211,3 +213,37 @@ async def _stop_alert_scheduler() -> None:
     if _scheduler_task is not None:
         _scheduler_task.cancel()
         _scheduler_task = None
+
+
+class PhaseRescheduleRequest(BaseModel):
+    mode: str = Field(default="set", description="set=未完成全改到该日；shift=按天数平移")
+    due: str = Field(default="", description="mode=set 的目标日 YYYY-MM-DD")
+    days: int = Field(default=0, description="mode=shift 的平移天数（可负）")
+
+
+class TaskToggleRequest(BaseModel):
+    done: bool
+
+
+@router.post("/{project_id}/phases/{phase_id}/reschedule")
+def reschedule_phase(project_id: int, phase_id: int, body: PhaseRescheduleRequest,
+                     request: Request, user: dict = Depends(require_admin)):
+    try:
+        out = plan_service.reschedule_phase(
+            project_id, phase_id, body.mode, body.due, body.days,
+            user=user["username"], ip=client_ip(request))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except KeyError:
+        raise HTTPException(status_code=404, detail="阶段不存在")
+    return {"ok": True, **out}
+
+
+@router.post("/{project_id}/tasks/{todo_id}/toggle")
+def toggle_plan_task(project_id: int, todo_id: int, body: TaskToggleRequest,
+                     request: Request, user: dict = Depends(require_admin)):
+    ok = plan_service.toggle_task(project_id, todo_id, body.done,
+                                  user=user["username"], ip=client_ip(request))
+    if not ok:
+        raise HTTPException(status_code=404, detail="任务不存在或不属于该项目")
+    return {"ok": True}

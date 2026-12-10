@@ -94,6 +94,11 @@ Playwright 实测：三通道+不隐藏 idle 82.66ms / scroll 96.82ms；单通�
 （≈41fps，10/82 长帧），关态 60fps。开态以滚动流畅度换效果，由用户按偏好选择。
 低密度网格（卡片少、或非滚动区）仍可直接开启折射。
 
+**折射层柔化裁决（2026-12-09）**：用户验收质问「好看吗」——折射层位移采样的是未模糊的雪背景，
+1x 下雪花像素簇清晰贴在卡片内容（含半透明 pill/芯片）上，读作脏点。裁决：`.magic-bento__refract`
+（MagicBento.vue scoped）加 `filter: blur(6px)`，把位移结果柔化为焦外光斑（与用户此前批准的
+.card 磨砂玻璃参照一致），边缘弯折感保留。验证：look-1x-card.png / fin-bento-full.png 干净，UI 契约 69/0。
+
 ### 3. 按格动态插槽
 
 item 的 `content == null` 时，`.magic-bento__content` 渲染

@@ -1,28 +1,32 @@
 <script setup>
 /**
- * AiOrb —— 悬浮式球形助手主体
+ * AiOrb —— 悬浮式球形助手主体（2D 点阵球）
  *
- * 三层叠合，顺序不能换：
- *   ① AiOrbFace   （最底）面部屏 + 眼睛
- *   ② AiOrbEffects（其上）玻璃壳 + 轨道 + 粒子，正面 alpha≈0.06
- *   ③ 高光/投影   （最上）一层极淡的镜面反光，补足"球面是凸的"
+ * 球体视觉由第三方组件 thinking-orbs（MIT）提供：九套手调状态的 2D canvas 点阵球。
+ * 本文件只负责四件事：
+ *   ① 由业务状态（state-machine.js 的 8 态）派生 mood，不改状态机本身；
+ *   ② mood → thinking-orbs 状态映射（ORB_STATE_MAP，见下表）；
+ *   ③ React 岛托管：createRoot 渲染 ThinkingOrb、props 变化重渲染、卸载时销毁
+ *      （接法与 SpaceBubble.vue 的 soap-bubble 岛一致）；
+ *   ④ 外层包装提供漂浮 / hover 放大 / 拖动停浮 / 休眠压暗的 CSS 动效。
  *
- * 因为玻璃壳正面几乎全透，①能透出来，视觉上就是"隔着水晶罩看里面的脸"。
+ * 旧 Three.js 三件套（AiOrbFace 面部屏 + AiOrbEffects 玻璃壳）已随本次重构删除；
+ * 孤儿文件 AssistantOrb.vue（第一代能量核心）本就无人引用，原样保留作历史参考。
  *
- * 视觉状态（mood）由真实 AI 生命周期派生，不改 state-machine.js：
- *   success / greeting / notification → happy
- *   responding（speaking 旧名）        → speaking
- *   其余按同名映射；idle 静置超时 → sleeping；three 未就绪 → loading
- * 所以"睡觉"和"加载"不会污染业务状态机的优先级表，P30 契约测试不受影响。
+ * thinking-orbs 的尺寸是 64/32/20 三档手调设计（非等比缩放），因此画布恒用 64 且
+ * 不做 CSS 放大：点阵在任意屏幕都保持锐利。Dock 的外壳尺寸（桌面 84 / 移动 64）
+ * 只决定拖动盒与光晕范围，球心画布始终是 64。
  */
+import { createElement } from 'react'
+import { createRoot } from 'react-dom/client'
+import { ThinkingOrb } from 'thinking-orbs'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import AiOrbFace from './AiOrbFace.vue'
-import AiOrbEffects from './AiOrbEffects.vue'
 
 const props = defineProps({
   status: { type: String, default: 'idle' },
+  /** 保留以兼容 Dock 的调用点；点阵球用状态表达能量，不再消费增量时间戳 */
   pulseAt: { type: Number, default: 0 },
-  size: { type: Number, default: 136 },
+  size: { type: Number, default: 84 },
   /** 拖动中：关掉浮动与放大，否则球会跟手指打架 */
   dragging: { type: Boolean, default: false },
   /** 悬停由外层 button 上报——本组件 pointer-events 为 none，收不到鼠标事件 */
@@ -32,7 +36,6 @@ const props = defineProps({
 /** 静置多久进入休眠。宁可晚一点——频繁睡/醒比不睡更烦人。 */
 const SLEEP_AFTER = 75000
 
-const ready = ref(false)
 const sleeping = ref(false)
 
 let idleTimer = null
@@ -57,7 +60,6 @@ watch(() => props.status, s => {
 }, { immediate: true })
 
 const mood = computed(() => {
-  if (!ready.value) return 'loading'          // three 还在加载/首帧未出
   const s = props.status
   if (s === 'error') return 'error'
   if (s === 'thinking') return 'thinking'
@@ -68,37 +70,64 @@ const mood = computed(() => {
   return 'idle'
 })
 
+/**
+ * mood → thinking-orbs 九态映射（库有九态，本站用七态）：
+ *   breathing  形变环，最安静          → idle / sleeping
+ *   listening  波形                    → 用户按下发送
+ *   searching  扫描经线                → 等首个 token
+ *   composing  飘带流转（似语音流）     → 流式正文 / 问候
+ *   connecting 星座自组、边上跑包      → 本轮完成 / 通知到达
+ *   solving    打乱后咔哒归位（异常自修复）→ error
+ * 库余 working / weaving / shaping 三态无对应业务语义，不用。
+ */
+const ORB_STATE_MAP = {
+  idle: 'breathing',
+  sleeping: 'breathing',
+  listening: 'listening',
+  thinking: 'searching',
+  speaking: 'composing',
+  happy: 'connecting',
+  error: 'solving',
+}
+const orbState = computed(() => ORB_STATE_MAP[mood.value] || 'breathing')
+/** 休眠时环的形变放慢到半速；其余 1x */
+const orbSpeed = computed(() => (mood.value === 'sleeping' ? 0.45 : 1))
+
+/* ---------- React 岛（接法同 SpaceBubble.vue） ---------- */
+const host = ref(null)
+let root = null
+
+function renderIsland() {
+  if (!root) return
+  root.render(createElement(ThinkingOrb, {
+    state: orbState.value,
+    size: 64,                       // 库固定档位，不放大保锐利（见头注释）
+    theme: 'auto',                 // 跟随 html[data-theme]（main.js/SpaceAppearance 维护）：深色面亮墨、浅色面暗墨
+    speed: orbSpeed.value,
+    'aria-label': 'Y\'s Assistant 状态：' + orbState.value,
+  }))
+}
+
 onMounted(() => {
   if (props.status === 'idle') armSleep()
+  root = createRoot(host.value)
+  renderIsland()
 })
-onBeforeUnmount(clearIdle)
+onBeforeUnmount(() => {
+  clearIdle()
+  root?.unmount()
+  root = null
+})
+watch([orbState, orbSpeed], renderIsland)
 
 /* 供 Dock 在面板打开时唤醒 */
 defineExpose({ wake })
 </script>
 
 <template>
-  <div class="ai-orb" :class="['mood-' + mood, { 'is-hover': hover, 'is-drag': dragging }]"
-       :style="{ '--orb-size': size + 'px' }">
+  <div class="ai-orb" :class="['mood-' + mood, { 'is-hover': hover, 'is-drag': dragging }]">
     <div class="orb-stage">
-      <!-- ① 面部（在玻璃壳下方） -->
-      <div class="orb-face" aria-hidden="true">
-        <AiOrbFace :mood="mood" />
-      </div>
-
-      <!-- ② 玻璃壳 / 轨道 / 粒子 -->
-      <AiOrbEffects :status="mood" :pulse-at="pulseAt" :size="size" @ready="ready = true" />
-
-      <!-- ③ 镜面反光与星芒：参考图玻璃罩上散着几枚四角星 -->
-      <span class="orb-glint" aria-hidden="true"></span>
-      <span class="orb-spark spark-a" aria-hidden="true"></span>
-      <span class="orb-spark spark-b" aria-hidden="true"></span>
-      <span class="orb-spark spark-c" aria-hidden="true"></span>
-
-      <!-- 自由漂浮的玻璃泡：不挂在环上，参考图里它们散在球体四周 -->
-      <span class="orb-bubble bubble-a" aria-hidden="true"></span>
-      <span class="orb-bubble bubble-b" aria-hidden="true"></span>
-      <span class="orb-bubble bubble-c" aria-hidden="true"></span>
+      <div ref="host" class="orb-canvas"></div>
     </div>
   </div>
 </template>
@@ -106,8 +135,8 @@ defineExpose({ wake })
 <style scoped>
 .ai-orb {
   position: relative;
-  width: var(--orb-size);
-  height: var(--orb-size);
+  width: 100%;
+  height: 100%;
   display: grid;
   place-items: center;
   pointer-events: none;      /* 交互交给外层 button */
@@ -120,105 +149,27 @@ defineExpose({ wake })
 /* 浮动的是整颗球，UI 命中区域不跟着动，避免"球飘走了点不到" */
 .orb-stage {
   position: relative;
-  width: 100%;
-  height: 100%;
+  width: 64px;
+  height: 64px;
   animation: orbFloat 6.4s ease-in-out infinite;
-  transition: transform .45s cubic-bezier(.34, 1.45, .5, 1), filter .4s ease;
+  transition: filter .4s ease;
 }
 @keyframes orbFloat {
   0%, 100% { transform: translateY(0); }
   50%      { transform: translateY(-5px); }
 }
-
-.ai-orb.is-hover .orb-stage {
-  filter: brightness(1.06) saturate(1.08);
-}
+.ai-orb.is-hover .orb-stage { filter: brightness(1.04) saturate(1.05); }
 /* 拖动时不能有浮动位移：外层已经用 left/top 定位 */
 .ai-orb.is-drag .orb-stage { animation: none; }
 
-/* 参考图没有底座：球体靠星环与卫星泡表达悬浮，不再画地面光锥。 */
+/* 休眠：整体压暗但不消失，环的形变另由 speed 放慢 */
+.ai-orb.mood-sleeping .orb-stage { animation-duration: 9s; filter: brightness(.62) saturate(.8); }
 
-/* 面部层铺满容器：viewBox 100×100 中屏幕 rx=19，
-   而球体占容器 53%，所以屏幕宽 ≈ 球径的 72%——与参考图比例一致 */
-.orb-face {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  transition: filter .5s ease, opacity .5s ease;
-}
-/* 休眠：整体压暗，但不消失 */
-.ai-orb.mood-sleeping .orb-face { filter: brightness(.45) saturate(.85); }
-.ai-orb.mood-sleeping .orb-stage { animation-duration: 9s; }
-
-/* 错误态只做轻微提饱和：颜色由眼睛本身负责，
-   整层 hue-rotate 会把青色屏幕转成绿调 */
-.ai-orb.mood-error .orb-face { filter: saturate(1.08); }
-
-/* ② 玻璃层：canvas 必须盖在面部之上 */
-.ai-orb :deep(.orb-fx) {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-}
-
-/* ③ 镜面反光：左上那一小片锐利高光，玻璃的"锐度"靠它 */
-.orb-glint {
-  position: absolute;
-  left: 27%; top: 21%;
-  width: 17%; height: 12%;
-  border-radius: 50%;
-  background: radial-gradient(closest-side, rgba(255, 255, 255, .95), rgba(255, 255, 255, .35) 58%, transparent 78%);
-  filter: blur(1.2px);
-  transform: rotate(-24deg);
-  z-index: 3;
-  opacity: .92;
-  pointer-events: none;
-}
-.ai-orb.mood-sleeping .orb-glint { opacity: .35; }
-.ai-orb.mood-loading .orb-glint { opacity: .6; }
-
-/* 四角星芒：参考图玻璃罩上散着几枚，纯 CSS clip-path，不进 WebGL 场景 */
-.orb-spark {
-  position: absolute;
-  z-index: 3;
-  background: #ffffff;
-  clip-path: polygon(50% 0%, 57% 43%, 100% 50%, 57% 57%, 50% 100%, 43% 57%, 0% 50%, 43% 43%);
-  filter: drop-shadow(0 0 4px rgba(190, 240, 255, .95))
-          drop-shadow(0 0 9px rgba(110, 200, 255, .65));
-  opacity: .9;
-  animation: sparkTwinkle 3.6s ease-in-out infinite;
-  pointer-events: none;
-}
-.spark-a { left: 58%; top: 18%; width: 9%; height: 9%; }
-.spark-b { left: 27%; top: 66%; width: 6%; height: 6%; animation-delay: -1.2s; opacity: .82; }
-.spark-c { left: 78%; top: 56%; width: 5%; height: 5%; animation-delay: -2.4s; opacity: .72; }
-@keyframes sparkTwinkle {
-  0%, 100% { transform: scale(.82); opacity: .45; }
-  50%      { transform: scale(1.12); opacity: .95; }
-}
-.ai-orb.mood-sleeping .orb-spark { opacity: .2; animation: none; }
-
-/* 自由玻璃泡：与环上卫星分开，散在球外，让画面更像参考图里的"行星系" */
-.orb-bubble {
-  position: absolute;
-  z-index: 3;
-  border-radius: 50%;
-  background: radial-gradient(circle at 32% 28%, rgba(255,255,255,.92) 0%, rgba(214,244,255,.55) 22%, rgba(126,196,255,.28) 62%, rgba(165,150,255,.34) 100%);
-  border: 1px solid rgba(230, 248, 255, .75);
-  box-shadow: inset 0 0 6px rgba(255,255,255,.75), 0 0 10px rgba(130, 200, 255, .38);
-  animation: bubbleFloat 7.2s ease-in-out infinite;
-  pointer-events: none;
-}
-.bubble-a { left: 4%;  top: 26%; width: 11%; height: 11%; }
-.bubble-b { right: 1%; bottom: 32%; width: 8%; height: 8%; animation-delay: -2.1s; }
-.bubble-c { left: 18%; bottom: 1%; width: 9%; height: 9%; animation-delay: -4.3s; }
-@keyframes bubbleFloat {
-  0%, 100% { transform: translateY(0); opacity: .82; }
-  50%      { transform: translateY(-6px); opacity: 1; }
-}
-.ai-orb.mood-sleeping .orb-bubble { opacity: .35; animation: none; }
+/* 岛内 canvas 由库自行设定 inline 宽高（64px、display block），这里只保证容器无余量 */
+.orb-canvas { width: 64px; height: 64px; }
+.orb-canvas :deep(canvas) { display: block; }
 
 @media (prefers-reduced-motion: reduce) {
-  .orb-stage, .orb-spark, .orb-bubble { animation: none; }
+  .orb-stage { animation: none; }
 }
 </style>

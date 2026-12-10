@@ -24,6 +24,8 @@ import GlassIconButton from '../components/glass/GlassIconButton.vue'
 
 const convs = ref([])
 const current = ref(null)
+const personas = ref([])
+const personaId = ref(0)
 const messages = ref([])
 const input = ref('')
 const note = ref('')
@@ -63,6 +65,7 @@ const loadConvs = async () => {
 }
 const open = async c => {
   current.value = c
+  personaId.value = c.persona_id || 0
   drawer.value = false
   const r = await api(`/api/space/ai/conversations/${c.id}/messages`)
   messages.value = (r.ok ? asList(r.data) : []).map(m => ({
@@ -97,6 +100,23 @@ const remove = async c => {
   if (!r.ok) { note.value = errOf(r.data, '删除失败'); return }
   if (current.value && current.value.id === c.id) { current.value = null; messages.value = [] }
   await loadConvs()
+}
+
+/* ---------- 角色绑定（S3 增量6）：会话级 persona，绑定即时生效于下一轮 ---------- */
+const loadPersonas = async () => {
+  const r = await api('/api/space/ai/personas')
+  if (r.ok) personas.value = asList(r.data)
+}
+const assignPersona = async () => {
+  if (!current.value) return
+  const r = await api(`/api/space/ai/conversations/${current.value.id}/persona`, {
+    method: 'PUT',
+    body: JSON.stringify({ persona_id: personaId.value }),
+  })
+  if (!r.ok) { note.value = errOf(r.data, '绑定角色失败'); return }
+  current.value.persona_id = personaId.value
+  const p = personas.value.find(x => x.id === personaId.value)
+  note.value = p ? `已切换角色：${p.name}` : '已切回默认助手'
 }
 
 /* ---------- 快捷操作（6 条，每条都走真实工具与真实 SSE） ---------- */
@@ -544,6 +564,7 @@ const drainProactive = async () => {
 }
 
 onMounted(async () => {
+  loadPersonas()
   await loadConvs()
   await drainProactive()
   // 进页面立刻补拉一次：用户刚做完事/刚进来，正是"该说话"的真实时机
@@ -575,6 +596,12 @@ onBeforeUnmount(() => {
           <GlassButton class="new-conv" :height="34" @click="create">
             <span class="plus">＋</span> 新建对话
           </GlassButton>
+          <div v-if="current && personas.length" class="conv-persona">
+            <select class="conv-persona-sel" data-plain :value="personaId" @change="personaId = Number($event.target.value); assignPersona()">
+              <option :value="0">默认助手</option>
+              <option v-for="p in personas" :key="p.id" :value="p.id">{{ p.name }}</option>
+            </select>
+          </div>
           <div class="conv-list">
             <div v-for="g in groupedConvs" :key="g.label" class="conv-group">
               <p class="conv-group-label">{{ g.label }}</p>
@@ -859,6 +886,20 @@ onBeforeUnmount(() => {
 .conv-row:hover .conv-del { opacity: 1; }
 .conv-del:hover { --gl-ink: var(--ai-danger); }
 .conv-empty { padding: 8px 10px; font-size: 12px; color: var(--ai-muted); }
+.conv-persona { padding: 0 8px 8px; }
+.conv-persona-sel {
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid rgba(255, 255, 255, .14);
+  border-radius: 9px;
+  background: rgba(15, 21, 34, .42);
+  color: #e8eefc;
+  font-size: 12.5px;
+  outline: none;
+  cursor: pointer;
+}
+.conv-persona-sel:hover { border-color: rgba(255, 255, 255, .26); }
+.conv-persona-sel option { background: #10141c; color: #e8eefc; }
 .drawer-mask { display: none; }
 
 /* ---------- 对话主体 ---------- */

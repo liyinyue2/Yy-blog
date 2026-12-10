@@ -5,7 +5,7 @@
  * - 能量核心可拖动到视口任意位置，位置记在 localStorage，下次打开还在原处；
  * - 拖动与点击用位移阈值区分（<5px 视为点击），拖完不会误触发面板；
  * - 对话面板跟随球的位置展开：优先在球上方，放不下就落到下方，水平方向做边界钳制；
- * - 组件挂在 App.vue、位于 router-view 之外，路由切换不重建 Three.js 场景；
+ * - 组件挂在 App.vue、位于 router-view 之外，路由切换不重建画布场景；
  * - 面板内嵌现有 SpaceAiChat，复用同一套接口 / 工具确认 / 流式回复。
  */
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -60,9 +60,10 @@ const inAiCenter = computed(() => route.path.startsWith('/space/ai'))
    用一个 ref 在每次路由落地时回填，把登录动作转成可观察的依赖。 */
 const authedNow = ref(isAuthed())
 const enabled = computed(() => authedNow.value && mounted.value && !inAiCenter.value)
-/* 移动端球体缩小到 64：84 仍会盖住快捷启动卡的图标行。
+/* 外壳尺寸：桌面 84 —— 点阵球心恒为 64（thinking-orbs 手调档位，不放大保锐利），
+   84 留出 10px 光晕余量；移动端外壳 64 与球心齐平：84 仍会盖住快捷启动卡的图标行，
    64 在 390px 屏上约占 16%，且仍高于 44px 触控下限。 */
-const orbSize = computed(() => (small.value ? 64 : 180))
+const orbSize = computed(() => (small.value ? 64 : 84))
 
 /* ---------- 主动气泡 ---------- */
 const bubble = computed(() => eventBus.current)
@@ -372,8 +373,9 @@ watch(open, v => {
   50% { opacity: .95; transform: scale(1.04); }
 }
 
+/* 球心画布只有 64、外壳 84：标签要落到球下沿之外，不能压着点阵环 */
 .orb-label {
-  position: absolute; bottom: -2px; left: 50%; transform: translateX(-50%);
+  position: absolute; bottom: -18px; left: 50%; transform: translateX(-50%);
   padding: 2px 9px; border-radius: 999px;
   font-size: 10.5px; letter-spacing: .04em;
   color: var(--ink-2);

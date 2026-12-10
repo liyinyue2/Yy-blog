@@ -14,7 +14,13 @@ import SoapBubbleDemo from '../react/SoapBubbleDemo.jsx'
 const host = ref(null)
 let root = null
 
+let prevTheme = null
+
 onMounted(() => {
+  // 演示岛的主题跟随 html[data-theme]；/space 恒为深色玻璃面，进入本页临时挂 dark，
+  // 离开时恢复原值，避免把公开面的主题选择带跑。
+  prevTheme = document.documentElement.getAttribute('data-theme')
+  document.documentElement.setAttribute('data-theme', 'dark')
   root = createRoot(host.value)
   root.render(createElement(SoapBubbleDemo))
 })
@@ -22,6 +28,8 @@ onMounted(() => {
 onBeforeUnmount(() => {
   root?.unmount()
   root = null
+  if (prevTheme === null) document.documentElement.removeAttribute('data-theme')
+  else document.documentElement.setAttribute('data-theme', prevTheme)
 })
 </script>
 
@@ -51,6 +59,8 @@ onBeforeUnmount(() => {
   justify-content: center;
   padding: clamp(24px, 5vw, 64px);
   box-sizing: border-box;
+  /* 演示岛内联浅色/深色底改为透明：让 /space 的雪景玻璃背透出来，去掉白板岛观感 */
+  background: transparent !important;
 }
 .bubble-host :deep(.soap-bubble-demo > div) {
   width: min(100%, 460px);

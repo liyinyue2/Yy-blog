@@ -45,7 +45,7 @@ onMounted(load)
       <thead><tr><th>时间</th><th>动作</th><th>用户</th><th>IP</th><th>详情</th></tr></thead>
       <tbody>
         <tr v-for="a in audit" :key="a.id">
-          <td class="muted">{{ (a.created_at || '').replace('T', ' ').slice(0, 19) }}</td>
+          <td class="muted">{{ (a.time || '').replace('T', ' ').slice(0, 19) }}</td>
           <td>{{ a.action }}</td><td>{{ a.user }}</td><td class="muted">{{ a.ip }}</td>
           <td class="muted">{{ a.detail }}</td>
         </tr>

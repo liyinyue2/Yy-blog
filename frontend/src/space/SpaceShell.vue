@@ -92,19 +92,22 @@ const SECTIONS = [
   {
     /* 网站管理：站点的全部管理面板都收在这一项下（原「博客」「音乐」「留言」
        三个一级入口本就是同一套 SiteManager 面板，拆开只会让入口重复）。
-       标签取短名，为了让 13 项在 1080 宽下一行排完、不必横滚找入口。 */
+       标签取短名，为了让 15 项在 1080 宽下一行排完、不必横滚找入口。 */
     key: 'site', label: '网站管理', base: '/space/site/workspace',
     items: [
       { label: '概览', to: '/space/site/workspace' },
       { label: '文章', to: '/space/site/articles' },
       { label: '分类', to: '/space/site/categories' },
       { label: '标签', to: '/space/site/tags' },
+      { label: '页面', to: '/space/site/pages' },
+      { label: '友链', to: '/space/site/links' },
       { label: '留言', to: '/space/site/messages' },
       { label: '订阅者', to: '/space/site/subscribers' },
       { label: '音乐', to: '/space/site/music' },
       { label: '歌单', to: '/space/site/playlists' },
       { label: '项目', to: '/space/site/projects' },
       { label: '云盘', to: '/space/site/cloud' },
+      { label: '媒体资源', to: '/space/site/media' },
       { label: '站点设置', to: '/space/site/settings' },
       { label: '审计日志', to: '/space/site/audit' },
       { label: '账号', to: '/space/site/admins' },
@@ -565,7 +568,7 @@ onBeforeUnmount(() => {
 .sb-menu { flex: 1; min-height: 0; overflow-y: auto; padding: 6px 10px 8px; }
 .sb-menu::-webkit-scrollbar { width: 5px; }
 .sb-menu::-webkit-scrollbar-thumb { background: var(--hairline-strong); border-radius: 999px; }
-.sb-group { margin-bottom: 2px; }
+.sb-group { margin-bottom: 6px; }
 .sb-item {
   width: 100%; display: flex; align-items: center; gap: 10px;
   padding: 9px 12px; border: none; border-radius: var(--r-s);

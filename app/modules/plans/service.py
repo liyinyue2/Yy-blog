@@ -15,6 +15,7 @@
 import re
 from datetime import date, datetime, timedelta
 
+from app.core.audit import audit_log
 from app.core.database import db
 
 PHASE_STATUS = ("pending", "active", "done")
@@ -361,3 +362,80 @@ def build_suggestions(detail: dict) -> list[dict]:
                             f"建议复盘并把项目状态标记为 maintained。",
                     "evidence": {"done": prog["done"], "total": prog["total"]}})
     return out
+
+
+def _due_ok(due: str) -> bool:
+    try:
+        date.fromisoformat(due)
+        return True
+    except (ValueError, TypeError):
+        return False
+
+
+def toggle_task(project_id: int, todo_id: int, done: bool,
+                user: str = "-", ip: str = "-") -> bool:
+    '''计划详情页勾选/取消勾选：只改 done 与 completed_at。
+
+    与 workspace.update_todo（全字段更新）不同，这里不重写 content/due/priority，
+    避免抽屉用带阶段前缀的标题回写任务正文。任务必须属于本项目。
+    '''
+    conn = db.conn()
+    row = conn.execute(
+        "SELECT id FROM workspace.todos WHERE id = ? AND project_id = ?",
+        (todo_id, project_id)).fetchone()
+    if row is None:
+        return False
+    if done:
+        conn.execute(
+            "UPDATE workspace.todos SET done = 1,"
+            " completed_at = COALESCE(NULLIF(completed_at, ''), ?) WHERE id = ?",
+            (datetime.now().isoformat(timespec="seconds"), todo_id))
+    else:
+        conn.execute(
+            "UPDATE workspace.todos SET done = 0, completed_at = '' WHERE id = ?",
+            (todo_id,))
+    conn.commit()
+    audit_log("plan-task-toggle", "todo#%s done=%d" % (todo_id, int(done)), ip=ip, user=user)
+    return True
+
+
+def reschedule_phase(project_id: int, phase_id: int, mode: str, due: str = "",
+                     days: int = 0, user: str = "-", ip: str = "-") -> dict:
+    '''阶段批量调期：把阶段内未完成任务的截止日一次性改掉。
+
+    mode='set'：阶段内全部未完成任务截止日改为 due；
+    mode='shift'：有截止日的未完成任务整体后移 days 天（可负）；无截止日的跳过计入 skipped。
+    已完成任务不动（它们的日期是历史）。
+    '''
+    if mode not in ("set", "shift"):
+        raise ValueError("mode 只能是 set 或 shift")
+    conn = db.conn()
+    ph = conn.execute(
+        "SELECT id FROM workspace.plan_phases WHERE id = ? AND project_id = ?",
+        (phase_id, project_id)).fetchone()
+    if ph is None:
+        raise KeyError("phase not found")
+    if mode == "set":
+        if not _due_ok(due):
+            raise ValueError("due 必须是 YYYY-MM-DD")
+    if not -365 <= days <= 365:
+        raise ValueError("days 超出 ±365")
+    rows = conn.execute(
+        "SELECT id, due FROM workspace.todos WHERE phase_id = ? AND done = 0",
+        (phase_id,)).fetchall()
+    updated = 0
+    skipped = 0
+    for r in rows:
+        if mode == "set":
+            target = due
+        else:
+            if not r["due"]:
+                skipped += 1
+                continue
+            target = (date.fromisoformat(r["due"]) + timedelta(days=days)).isoformat()
+        conn.execute("UPDATE workspace.todos SET due = ? WHERE id = ?", (target, r["id"]))
+        updated += 1
+    conn.commit()
+    audit_log("plan-phase-reschedule",
+              "phase#%s mode=%s updated=%d" % (phase_id, mode, updated), ip=ip, user=user)
+    return {"updated": updated, "skipped": skipped}

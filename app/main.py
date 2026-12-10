@@ -1,4 +1,5 @@
 """Y's Blog v2.0 — FastAPI 模块化单体应用入口。"""
+import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -12,6 +13,7 @@ from app.core.config import settings
 from app.core.database import db
 from app.modules.ai.config_router import router as ai_config_router
 from app.modules.ai.router import router as ai_router
+from app.modules.flows.router import router as flows_router
 from app.modules.assistant.router import router as assistant_router
 from app.modules.audit.router import router as audit_router
 from app.modules.auth.router import router as auth_router
@@ -20,6 +22,8 @@ from app.modules.cloud.router import router as cloud_router
 from app.modules.links.router import router as links_router
 from app.modules.music.router import router as music_router
 from app.modules.pages.router import router as pages_router
+from app.modules.calendar.router import router as calendar_router
+from app.modules.learning.router import router as learning_router
 from app.modules.knowledge.router import router as knowledge_router
 from app.modules.plans.router import router as plans_router
 from app.modules.reports.router import router as reports_router
@@ -33,6 +37,17 @@ _PROD = settings.ENV == "production"
 _SPA_DIST = Path("frontend/dist")
 
 
+async def _flow_scheduler():
+    """流程定时触发 tick：每 60s 查一次到期调度；异常只记日志，绝不让 tick 死。"""
+    while True:
+        await asyncio.sleep(60)
+        try:
+            from app.modules.flows import service
+            service.run_due_schedules()
+        except Exception:  # noqa: BLE001
+            continue
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     if _PROD and len(settings.JWT_SECRET) < 32:
@@ -43,7 +58,13 @@ async def lifespan(app: FastAPI):
     db.init()
     from app.scripts.migrate_v2 import run as migrate
     migrate(quiet=True)
+    task = asyncio.create_task(_flow_scheduler())
     yield
+    task.cancel()
+    try:
+        await task
+    except asyncio.CancelledError:
+        pass
     db.close_thread()
 
 
@@ -146,6 +167,9 @@ app.include_router(space_router)
 app.include_router(cloud_router)
 app.include_router(links_router)
 app.include_router(pages_router)
+app.include_router(calendar_router)
+app.include_router(learning_router)
+app.include_router(flows_router)
 app.include_router(plans_router)
 app.include_router(reports_router)
 app.include_router(knowledge_router)

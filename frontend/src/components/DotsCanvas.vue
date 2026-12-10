@@ -169,7 +169,10 @@ function render(time) {
   const quietYCenter = portrait ? .33 : .385
   const transitioningLeft = leftMix > .001 && leftMix < .999
   const transitioningRight = rightMix > .001 && rightMix < .999
-  ctx.fillStyle = '#0d0d0d'
+  // 点阵颜色跟随公开面主题：浅色面墨黑、深色面亮白（暗色面上黑点不可见）
+  ctx.fillStyle = document.documentElement.getAttribute('data-theme') === 'dark'
+    ? 'rgba(232, 238, 252, 0.82)'
+    : '#0d0d0d'
 
   for (let j = 0; j < rows; j++) {
     const shifted = hash(j, tick) > .965

@@ -6,6 +6,7 @@ import SocialLinks from '../components/SocialLinks.vue'
 const intro = ref('')
 const content = ref('')
 const fallback = `<p>我是一名在代码与设计之间来回探索的人。这个博客没有标准答案，只有持续记录的过程：做过什么、为什么这样做，以及下一次会如何做得更好。</p><p>我相信好的作品来自持续观察，也来自愿意把模糊的直觉写清楚。感谢你来到这里，如果你也喜欢把好奇心变成作品，欢迎通过订阅保持联系。</p>`
+const links = ref([])
 const email = ref('')
 const subNote = ref('')
 const subbing = ref(false)
@@ -18,6 +19,10 @@ onMounted(async () => {
     intro.value = s.about_intro || ''
     content.value = s.about_content || ''
   } catch { /* 默认文案兜底 */ }
+  try {
+    const r = await fetch('/api/public/links')
+    if (r.ok) links.value = (await r.json()).slice(0, 12)
+  } catch { /* 友链拉取失败则不显示 */ }
 })
 
 const onCopied = label => {
@@ -65,6 +70,15 @@ const subscribe = async () => {
       </transition>
     </section>
 
+    <section class="about-social-wrap">
+      <h2>友情链接</h2>
+      <p class="about-social-hint">看看朋友们都在写什么；完整列表在 /links。</p>
+      <div class="about-links">
+        <a v-for="l in links" :key="l.url" :href="l.url" target="_blank" rel="noopener noreferrer">{{ l.name }}</a>
+        <router-link v-if="!links.length" to="/links">前往友链页</router-link>
+      </div>
+    </section>
+
     <section class="subscribe-wrap">
       <h2>订阅更新</h2>
       <p class="about-social-hint">新文章发布时收到邮件通知，随时可退订。</p>
@@ -78,6 +92,9 @@ const subscribe = async () => {
 </template>
 
 <style scoped>
+.about-links { display: flex; flex-wrap: wrap; gap: 8px; }
+.about-links a { padding: 6px 12px; border-radius: 999px; border: 1px solid rgba(15, 23, 42, 0.12); background: rgba(255, 255, 255, 0.6); color: #334155; font-size: 13px; text-decoration: none; }
+.about-links a:hover { background: #ffffff; }
 .about-card { padding: 32px 36px; margin-bottom: 44px; }
 .about-card :deep(p) { margin: 0 0 16px; font-size: 15px; line-height: 2; color: var(--ink-2); }
 .about-card :deep(p:last-child) { margin-bottom: 0; }

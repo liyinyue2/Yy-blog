@@ -1,5 +1,7 @@
 """v2.0 幂等数据库迁移：CREATE TABLE IF NOT EXISTS，可重复执行。"""
+import sqlite3
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -636,9 +638,84 @@ def _ensure_ai_message_origin(conn) -> None:
         conn.execute("ALTER TABLE ai_messages ADD COLUMN event_id INTEGER NOT NULL DEFAULT 0")
 
 
-def run(quiet: bool = False) -> None:
-    db.init()
-    conn = db.conn()
+def _ensure_calendar_schema(conn) -> None:
+    """S3 日程：事件表 + 日索引（幂等，可重复执行）。"""
+    conn.execute("""CREATE TABLE IF NOT EXISTS workspace.calendar_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title TEXT NOT NULL,
+        day TEXT NOT NULL,
+        start_time TEXT NOT NULL DEFAULT '',
+        end_time TEXT NOT NULL DEFAULT '',
+        place TEXT NOT NULL DEFAULT '',
+        note TEXT NOT NULL DEFAULT '',
+        repeat_rule TEXT NOT NULL DEFAULT 'none',
+        repeat_until TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+    )""")
+    # 注：本机 SQLite 的 CREATE INDEX 不接受 ATTACH schema 限定表名（实测 near "." syntax error，
+    # 与 migrate_v2 :204 music 同款处置）；日程表为个人量级，全表扫可接受，不建索引。
+
+
+def _ensure_learning_schema(conn) -> None:
+    """S3 学习记录：记录表（幂等，可重复执行；不建索引，同 calendar 处置）。"""
+    conn.execute("""CREATE TABLE IF NOT EXISTS workspace.learning_records (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title TEXT NOT NULL,
+        minutes INTEGER NOT NULL DEFAULT 0,
+        topic TEXT NOT NULL DEFAULT '',
+        note TEXT NOT NULL DEFAULT '',
+        record_date TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+    )""")
+
+
+def _ensure_ai_persona(conn) -> None:
+    """S3 增量6 智能体角色：persona 表 + ai_conversations.persona_id 列（只加列，不重建表）。"""
+    conn.execute("""CREATE TABLE IF NOT EXISTS ai_personas (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT UNIQUE NOT NULL,
+        system_prompt TEXT NOT NULL DEFAULT '',
+        tool_allowlist TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+    )""")
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(ai_conversations)")}
+    if "persona_id" not in cols:
+        conn.execute("ALTER TABLE ai_conversations ADD COLUMN persona_id INTEGER NOT NULL DEFAULT 0")
+
+
+def _ensure_flows_schema(conn) -> None:
+    """S3 增量7 AI 工作流：流程/运行/调度三表（幂等；不建索引，同 calendar 处置）。"""
+    conn.execute("""CREATE TABLE IF NOT EXISTS ai_flows (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT UNIQUE NOT NULL,
+        stop_on_error INTEGER NOT NULL DEFAULT 1,
+        steps_json TEXT NOT NULL DEFAULT '[]',
+        created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+    )""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS ai_flow_runs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        flow_id INTEGER NOT NULL,
+        trigger TEXT NOT NULL DEFAULT 'manual',
+        status TEXT NOT NULL DEFAULT 'ok',
+        detail_json TEXT NOT NULL DEFAULT '[]',
+        created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+    )""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS ai_flow_schedules (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        flow_id INTEGER UNIQUE NOT NULL,
+        interval_minutes INTEGER NOT NULL DEFAULT 60,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        next_run_at TEXT NOT NULL DEFAULT '',
+        last_run_at TEXT NOT NULL DEFAULT '',
+        last_status TEXT NOT NULL DEFAULT ''
+    )""")
+
+
+def _run_once(conn, quiet: bool = False) -> None:
     for sql in BLOG_SCHEMA:
         conn.execute(sql)
     _migrate_legacy_tags(conn)
@@ -670,12 +747,36 @@ def run(quiet: bool = False) -> None:
     _ensure_todo_priority_check(conn)
     _ensure_assistant_schema(conn)
     _ensure_ai_message_origin(conn)
+    _ensure_calendar_schema(conn)
+    _ensure_learning_schema(conn)
+    _ensure_ai_persona(conn)
+    _ensure_flows_schema(conn)
     for sql in INDEXES:
         conn.execute(sql)
     _seed(conn)
     conn.commit()
     if not quiet:
         print("迁移完成：blog 核心表 + users/tags/taggables/files + workspace + music")
+
+
+def run(quiet: bool = False) -> None:
+    """幂等迁移入口，带冷启动竞态重试。
+
+    uvicorn --workers 2 冷启动时两个进程同时跑 run()：A 已 ALTER 的列，B 的
+    PRAGMA 守卫可能在 A 提交前读到旧表结构，ALTER 撞 duplicate column 直接崩
+    worker（Docker 首建实测）。守卫本身幂等，整体重试即可收敛。
+    """
+    db.init()
+    conn = db.conn()
+    for attempt in range(4):
+        try:
+            _run_once(conn, quiet)
+            return
+        except sqlite3.OperationalError as exc:
+            msg = str(exc)
+            if attempt >= 3 or not ("duplicate column" in msg or "database is locked" in msg):
+                raise
+            time.sleep(1.0 * (attempt + 1))
 
 
 if __name__ == "__main__":

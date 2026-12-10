@@ -16,7 +16,6 @@ import { projectStatusLabel } from '../constants'
 import PomodoroCard from '../components/PomodoroCard.vue'
 import MagicBento from '../components/vue-bits/MagicBento.vue'
 import GlassButton from '../components/vue-bits/GlassButton.vue'
-import GlassSurface from '../components/vue-bits/GlassSurface.vue'
 import GlassShortcut from '../components/glass/GlassShortcut.vue'
 import { priorityOf } from './priority'
 
@@ -335,13 +334,8 @@ const BENTO_ITEMS = [
                 <div class="al-meta">
                   <span>{{ projectName(a.project_id) }}</span>
                   <span>{{ fmtTime(a.created_at) }}</span>
-                  <GlassSurface class="al-dismiss" :width="56" :height="24" :border-radius="8"
-                                :border-width="0.14" :blur="3" :opacity="0.93" :brightness="50"
-                                :background-opacity="0" :saturation="1.1"
-                                :refraction="false"
-                                :red-offset="0" :green-offset="0" :blue-offset="0"
-                                role="button"
-                                @click="!dismissingAlert && dismissAlert(a)">{{ dismissingAlert === a.id ? '忽略中…' : '忽略' }}</GlassSurface>
+                  <button type="button" class="al-dismiss" :disabled="dismissingAlert === a.id"
+                          @click="dismissAlert(a)">{{ dismissingAlert === a.id ? '忽略中…' : '忽略' }}</button>
                 </div>
               </li>
               <li v-if="!recentAlerts.length && !loading" class="hint al-empty">暂无风险提醒</li>
@@ -357,15 +351,11 @@ const BENTO_ITEMS = [
             </div>
             <ul class="todo-list">
               <li v-for="t in todos.slice(0, 5)" :key="t.id">
-                <GlassSurface class="tick" :class="{ on: t.done }" :width="19" :height="19"
-                              :border-radius="6" :border-width="0.16" :blur="3" :opacity="0.93"
-                              :brightness="50" :background-opacity="0" :saturation="1.1"
-                              :refraction="false"
-                              :red-offset="0" :green-offset="0" :blue-offset="0" role="button"
-                              :aria-label="t.done ? '标记未完成' : '标记完成'"
-                              @click="toggleTodo(t)">
+                <button type="button" class="tick" :class="{ on: t.done }"
+                        :aria-label="t.done ? '标记未完成' : '标记完成'"
+                        @click="toggleTodo(t)">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5 10 17l9-10"/></svg>
-                </GlassSurface>
+                </button>
                 <span :class="{ done: t.done }">{{ t.content }}</span>
                 <em class="g-tag" :class="'p-' + priorityOf(t.priority).tone">{{ priorityOf(t.priority).label }}</em>
                 <em v-if="t.due" class="g-tag">{{ t.due }}</em>
@@ -716,4 +706,24 @@ const BENTO_ITEMS = [
 .recent { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px; list-style: none; }
 .recent li { min-width: 0; }
 .recent li > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 忽略 pill：2026-12-09 回退 CSS 液态玻璃——GlassSurface 小宿主 backdrop 滤镜在 pill 内画错位暗斑（读作歪） */
+.al-dismiss {
+  flex: none;
+  width: 56px; height: 24px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.05));
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.18),
+    inset 0 -1px 1px rgba(0, 0, 0, 0.16);
+  -webkit-backdrop-filter: blur(6px) saturate(1.4);
+  backdrop-filter: blur(6px) saturate(1.4);
+  color: rgba(226, 236, 250, 0.82);
+  font-size: 11px;
+  cursor: pointer;
+  transition: background 0.25s ease, border-color 0.25s ease;
+}
+.al-dismiss:hover:not(:disabled) { background: linear-gradient(180deg, rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0.10)); border-color: rgba(255, 255, 255, 0.30); }
+.al-dismiss:disabled { opacity: 0.6; cursor: default; }
 </style>

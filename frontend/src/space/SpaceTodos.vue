@@ -4,7 +4,6 @@ import { ref, computed, onMounted } from 'vue'
 import { api, asList, errOf } from '../api/client'
 import { vSlideBall } from '../directives/slideBall'
 import { PRIORITIES, priorityOf } from './priority'
-import GlassSurface from '../components/vue-bits/GlassSurface.vue'
 import GlassButton from '../components/vue-bits/GlassButton.vue'
 
 const items = ref([])
@@ -70,16 +69,11 @@ onMounted(load)
 
     <ul class="card todo-full">
       <li v-for="t in shown" :key="t.id">
-        <GlassSurface class="tick" :class="{ on: t.done }" :width="19" :height="19"
-                      :border-radius="6" :border-width="0.16" :blur="3" :opacity="0.93"
-                      :brightness="50" :background-opacity="0" :saturation="1.1"
-                      :refraction="false" :red-offset="0" :green-offset="0" :blue-offset="0"
-                      role="button" tabindex="0"
-                      :aria-label="t.done ? '标记未完成' : '标记完成'"
-                      @click="toggle(t)"
-                      @keydown.enter="toggle(t)" @keydown.space.prevent="toggle(t)">
+        <button type="button" class="tick" :class="{ on: t.done }"
+                :aria-label="t.done ? '标记未完成' : '标记完成'"
+                @click="toggle(t)">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5 10 17l9-10"/></svg>
-        </GlassSurface>
+        </button>
         <div class="body">
           <span :class="{ done: t.done }">{{ t.content }}</span>
           <em class="g-tag" :class="'p-' + priorityOf(t.priority).tone">{{ priorityOf(t.priority).label }}</em>
@@ -125,7 +119,6 @@ onMounted(load)
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .55), 0 2px 7px rgba(99, 102, 241, .40) !important;
 }
 .todo-full .tick.on svg { opacity: 1; }
-.todo-full .tick :deep(.glass-surface__content) { padding: 0; }
 
 /* 删除：沿用「悬停行才显形」的旧行为（原 .g-btn--sm.danger 规则随类名消失） */
 .todo-del { flex: none; opacity: 0; transition: opacity .15s ease; }

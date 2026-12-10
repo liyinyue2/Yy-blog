@@ -42,3 +42,12 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## thinking-orbs（悬浮助手球形象）
+
+- 项目：https://github.com/Jakubantalik/thinking-orbs（npm：thinking-orbs）
+- 版本：0.3.2
+- 用途：/space 悬浮助手球的点阵形象（`frontend/src/assistant/AiOrb.vue` 经 React 岛
+  createRoot 挂载 `ThinkingOrb`）；纯 2D canvas、九态思考球、零运行时依赖。
+  未复制源码进仓库，以 npm 依赖引入（`frontend/package.json`）。
+- 许可：MIT

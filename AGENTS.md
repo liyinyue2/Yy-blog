@@ -1,8 +1,8 @@
 # AGENTS.md — 给接手 Agent 的入口契约
 
 > 任何 AI Agent（WorkBuddy / Claude Code / Codex / Cursor 等）在改动本项目前，**必须先读完本文件**。
-> 项目根目录：`G:\Yy-blog`，远端：`github.com/liyinyue2/Yy-blog`，当前分支 `main`，版本 `5.0.0`。
-> 最后更新：2026-12-09。
+> 项目根目录：`G:\Yy-blog`，远端：`github.com/liyinyue2/Yy-blog`，当前分支 `main`，版本 `5.1.0-glass`。
+> 最后更新：2026-12-10。
 
 ---
 
@@ -198,6 +198,7 @@ frontend/src/
 | 11 | **`.venv` / `node_modules` 重建** | 以为换目录要重装 | 随目录移动可直接用，无需重建 |
 | 12 | **测试连真实库清空配置** | `test_ai_config.py` 曾未自隔离，连真实库 `reset_to_env()` 删掉 9 条 `ai_*` 配置 | 该测试现已自带 `mkdtemp` 隔离 + `_guard_real_database()`（`DATABASE_DIR` 落在 `data/` 内 exit 2）。**新增任何写库测试必须照抄**，且 `LOG_DIR/UPLOAD_DIR` 也要 `setdefault` 指走，否则审计写回仓库 `logs/audit.log` |
 | 13 | **`test_ai_config_api.py` 默认只读** | 不传开关时只跑只读用例，写入用例全部 SKIP | 需 `ALLOW_DESTRUCTIVE=1` 才全跑；指向 3002 会被拒绝（exit 2） |
+| 14 | **多 worker 冷启动迁移竞态** | 首建库 + `--workers 2` 容器启动即崩 `duplicate column name` | 已修：migrate_v2.run() 对 duplicate column/locked 退避重试；新增部署勿绕过 run() 直接调内部函数 |
 
 ---
 
@@ -262,14 +263,14 @@ fix/<问题>           缺陷修复
 
 ---
 
-## 9. 当前状态（2026-12-09，v5.0.0）
+## 9. 当前状态（2026-12-10，v5.1.0-glass）
 
 - **已完成**：v4.4.4 全量审计 → AI P0 → P0.5 → P1 → P2.1 → P2.2 → P2.3 → P2.4 → P2.5（计划动态调整与风险预警）→ P2.6（决策补强：七态调整状态机、AI 分析与规则兜底）→ P3.0（主动陪伴助手）→ /space 液态玻璃 UI 统一（vue-bits GlassSurface，规范见 `docs/UI-液态玻璃按钮标签规范.md`）→ 冗余代码审计清理（`docs/审计-2026-12-09-冗余代码清理.md`）
 - **工具矩阵**：注册 18 / 暴露 18（受 `AGENT_TOOL_ALLOWLIST` 控制，`.env.example` 已同步）
 - **测试**：进程内 28 套 + HTTP e2e 5 套全绿；`npm run build` 通过
-- **git**：`v5.0.0` tag 已推 `main`；工作区仅剩 `.wb-work/` 残留（未跟踪、不入库）
+- **git**：`v5.1.0-glass` tag 已推（分支 `feat/ui-liquid-glass-2026-12-09`，含 S3 七增量与玻璃 UI 收敛）；工作区仅剩 `.wb-work/` 残留（未跟踪、不入库）
 - **待办（按优先级）**
-  1. 计划详情页只读，勾选任务需跳待办页；阶段批量调期无入口
-  2. Docker 实际构建未验证；多浏览器玻璃效果未复验
+  1. ~~计划详情页只读，勾选任务需跳待办页；阶段批量调期无入口~~ 2026-12-10 已实装：详情抽屉任务勾选 + 阶段批量调期（见 docs/S3-计划详情操作.md）
+  2. ~~Docker 实际构建未验证；多浏览器玻璃效果未复验~~ 2026-12-10 已复验：镜像构建+隔离卷冒烟通过、firefox/webkit 截图一致（见 docs/收尾-Docker构建与多浏览器复验.md）；实测揪出多 worker 冷启动迁移竞态并已修（坑 14）
   3. `frontend/dist` 累积历史 hash 产物未清理；`.wb-work/` 未进 `.gitignore`
   4. `app/main.py` OpenAPI `version="2.0"` 与产品版本线不同步（仅记录，未改）

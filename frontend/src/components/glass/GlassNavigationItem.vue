@@ -10,7 +10,6 @@
  * 规范要求：不要普通纯色方形背景 → 底座始终是玻璃；
  * 选中高亮明显但克制 → 提亮 + 描边，不做大面积彩色。
  */
-import GlassSurface from '../vue-bits/GlassSurface.vue'
 
 const props = defineProps({
   label: { type: String, required: true },
@@ -22,48 +21,41 @@ const emit = defineEmits(['select'])
 </script>
 
 <template>
-  <GlassSurface
-    class="gl-nav-wrap"
-    :class="{ on }"
-    width="100%"
-    :height="44"
-    :border-radius="13"
-  >
-    <button type="button" class="gl-nav" :aria-label="label" :aria-current="on ? 'page' : undefined"
-            @click="emit('select', $event)">
+  <button type="button" class="gl-nav" :class="{ on }" :aria-label="label" :aria-current="on ? 'page' : undefined"
+          @click="emit('select', $event)">
       <span class="gl-nav__ico" aria-hidden="true">
         <svg viewBox="0 0 24 24"><path :d="icon" /></svg>
       </span>
       <span class="gl-nav__label">{{ label }}</span>
       <em v-if="badge !== '' && badge !== 0" class="gl-nav__badge">{{ badge > 99 ? '99+' : badge }}</em>
-    </button>
-  </GlassSurface>
+  </button>
 </template>
 
 <style scoped>
-.gl-nav-wrap { display: block; width: 100%; }
-.gl-nav-wrap :deep(.glass-surface__content) { padding: 0; }
 
 .gl-nav {
   width: 100%;
-  height: 100%;
+  min-height: 46px;
   display: flex;
   align-items: center;
   gap: 11px;
-  padding: 0 13px;
-  border: 0 !important;
-  border-radius: inherit;
-  background: none !important;
-  box-shadow: none !important;
-  -webkit-backdrop-filter: none !important;
-  backdrop-filter: none !important;
+  padding: 6px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.17);
+  border-radius: 15px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.18) 0%, rgba(255, 255, 255, 0.07) 55%, rgba(10, 14, 22, 0.10) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.30),
+    0 10px 22px -12px rgba(0, 0, 0, 0.60);
+  -webkit-backdrop-filter: blur(6px) saturate(1.4);
+  backdrop-filter: blur(6px) saturate(1.4);
   color: var(--gl-ink-soft, rgba(226, 236, 250, 0.72));
   font: inherit;
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 500;
   cursor: pointer;
   outline: none;
-  transition: color var(--gl-t-fast, 160ms) var(--gl-ease, ease);
+  transition: color var(--gl-t-fast, 160ms) var(--gl-ease, ease), background var(--gl-t-fast, 160ms) var(--gl-ease, ease), border-color var(--gl-t-fast, 160ms) var(--gl-ease, ease), transform var(--gl-t-fast, 160ms) var(--gl-ease, ease);
 }
 .gl-nav:focus-visible {
   outline: 2px solid rgba(122, 162, 255, 0.7);
@@ -73,13 +65,17 @@ const emit = defineEmits(['select'])
 .gl-nav__ico {
   display: grid;
   place-items: center;
-  width: 20px;
-  height: 20px;
+  width: 28px;
+  height: 28px;
   flex: none;
+  border-radius: 9px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.05));
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.20);
 }
 .gl-nav__ico svg {
-  width: 100%;
-  height: 100%;
+  width: 15px;
+  height: 15px;
   fill: none;
   stroke: currentColor;
   stroke-width: 1.7;
@@ -91,28 +87,32 @@ const emit = defineEmits(['select'])
 .gl-nav__badge {
   font-style: normal;
   font-size: 10.5px;
-  font-weight: 600;
+  font-weight: 700;
   line-height: 1;
-  padding: 4px 6px;
+  padding: 4px 7px;
   border-radius: 99px;
-  background: rgba(58, 65, 80, 0.10);
-  color: inherit;
+  background: rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  color: rgba(232, 238, 252, 0.9);
   flex: none;
 }
 
-/* Hover：光泽提亮（由父级 wrap 响应） */
-.gl-nav-wrap { transition: transform var(--gl-t-fast, 160ms) var(--gl-ease, ease); }
-.gl-nav-wrap:hover { transform: translateY(-1px); }
-.gl-nav-wrap:hover :global(.gl-nav) { color: #ffffff; }
+/* Hover：光泽提亮（2026-12-09 起按钮本体响应，不再经 wrap） */
+.gl-nav:hover:not(.on) { transform: translateY(-1px); color: #ffffff; background: linear-gradient(180deg, rgba(255, 255, 255, 0.28) 0%, rgba(255, 255, 255, 0.12) 55%, rgba(10, 14, 22, 0.06) 100%); border-color: rgba(255, 255, 255, 0.32); }
+.gl-nav:hover:not(.on) .gl-nav__ico { background: linear-gradient(180deg, rgba(255, 255, 255, 0.26), rgba(255, 255, 255, 0.10)); }
 
 /* 选中：亮玻璃顶格 + 描边 + 深墨 */
-.gl-nav-wrap.on {
+.gl-nav.on {
   background: var(--gl-tint-on, rgba(255, 255, 255, 0.92)) !important;
+  border-color: transparent;
   box-shadow:
     inset 0 1px 0 var(--gl-hl-top, rgba(255, 255, 255, 0.92)),
-    0 6px 18px -10px rgba(0, 0, 0, 0.5),
+    inset 0 -1px 0 rgba(28, 36, 52, 0.18),
+    0 12px 26px -14px rgba(0, 0, 0, 0.55),
     0 0 0 1px var(--gl-rim-strong, rgba(255, 255, 255, 0.95)) !important;
+  color: #1c2434;
+  font-weight: 600;
 }
-.gl-nav-wrap.on .gl-nav { color: #1c2434; font-weight: 600; }
-.gl-nav-wrap.on .gl-nav__badge { background: #1c2434; color: #fff; }
+.gl-nav.on .gl-nav__ico { background: rgba(28, 36, 52, 0.10); border-color: rgba(28, 36, 52, 0.14); box-shadow: inset 0 1px 0 rgba(28, 36, 52, 0.10); }
+.gl-nav.on .gl-nav__badge { background: #1c2434; color: #fff; box-shadow: none; }
 </style>

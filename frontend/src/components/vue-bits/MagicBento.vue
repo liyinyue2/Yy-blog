@@ -1434,6 +1434,10 @@ const handleClick = (event: MouseEvent, entry: MagicBentoItem, index: number) =>
   inset: 0;
   z-index: 0;
   pointer-events: none;
+  /* 2026-12-09 用户验收「好看吗」：折射层位移采样的是未模糊的雪背景，
+     1x 下雪花像素簇清晰贴在卡片内容上，读作脏点。blur(6px) 把位移结果
+     柔化成焦外光斑（与用户批准的 .card 磨砂玻璃参照一致），弯折感保留在边缘。 */
+  filter: blur(6px);
 }
 
 .magic-bento__card:focus-visible {

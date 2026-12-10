@@ -1,0 +1,1 @@
+import{O as e,l as t}from"./runtime-core.esm-bundler-DQhaFq9I.js";import{n}from"./index-D74lM5mY.js";var r={__name:`SpaceAccount`,setup(r){return(r,i)=>(e(),t(n))}};export{r as default};

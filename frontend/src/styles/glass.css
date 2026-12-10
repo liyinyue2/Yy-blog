@@ -130,6 +130,8 @@ button.danger:hover:not(:disabled), .g-btn.danger:hover {
 .g-tag {
   display: inline-flex; align-items: center; padding: 4px 11px;
   border-radius: var(--r-pill); font-size: 11.5px; line-height: 1.4;
+  /* 窄屏下禁止竖排：flex 子项被压窄时文字会一字一行（移动端待办行实测） */
+  white-space: nowrap; flex: none;
   background: var(--gbtn-bg); color: var(--ink-2);
   -webkit-backdrop-filter: var(--gbtn-blur); backdrop-filter: var(--gbtn-blur);
   box-shadow: var(--gbtn-rim);

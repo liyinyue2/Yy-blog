@@ -1,0 +1,1 @@
+import{O as e,l as t}from"./runtime-core.esm-bundler-DQhaFq9I.js";import{t as n}from"./index-l0_VghI5.js";var r={__name:`SpaceFiles`,setup(r){return(r,i)=>(e(),t(n,{title:`云文件`}))}};export{r as default};

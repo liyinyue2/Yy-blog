@@ -1,0 +1,1 @@
+var e=[{value:0,label:`普通`,tone:`normal`},{value:1,label:`重要`,tone:`important`},{value:2,label:`紧急`,tone:`urgent`}];function t(t){let n=Number(t);return e[Number.isFinite(n)&&e[n]?n:0]}export{t as n,e as t};

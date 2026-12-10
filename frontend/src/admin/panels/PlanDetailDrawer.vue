@@ -67,6 +67,40 @@ const STATUS_TEXT = { pending: '未开始', active: '进行中', done: '已完�
 
 const flash = text => { msg.value = text; setTimeout(() => { if (msg.value === text) msg.value = '' }, 4000) }
 
+// 详情页直接操作：勾选任务 + 阶段批量调期（S3 增量5，销账功能清单已知限制）
+const phaseDue = ref({})   // 阶段 id → 统一截止日（批量设为）
+
+const toggleTask = async t => {
+  if (busy.value) return
+  busy.value = true
+  const r = await api(`${base.value}/tasks/${t.id}/toggle`, { method: 'POST', body: JSON.stringify({ done: !t.done }) })
+  busy.value = false
+  if (!r.ok) { flash(errOf(r.data, '操作失败')); return }
+  flash(t.done ? '已取消勾选' : '已勾选')
+  await load(true)
+}
+const shiftPhase = async (ph, days) => {
+  if (busy.value) return
+  busy.value = true
+  const r = await api(`${base.value}/phases/${ph.phase_id}/reschedule`, { method: 'POST', body: JSON.stringify({ mode: 'shift', days }) })
+  busy.value = false
+  if (!r.ok) { flash(errOf(r.data, '调整失败')); return }
+  flash(`${days > 0 ? '顺延' : '提前'} ${Math.abs(days)} 天：改 ${r.data.updated} 条，跳过 ${r.data.skipped} 条（已完成/无截止日不动）`)
+  await load(true)
+}
+const setPhaseDue = async ph => {
+  const due = phaseDue.value[ph.phase_id]
+  if (!due) { flash('先选一个截止日'); return }
+  if (busy.value) return
+  busy.value = true
+  const r = await api(`${base.value}/phases/${ph.phase_id}/reschedule`, { method: 'POST', body: JSON.stringify({ mode: 'set', due }) })
+  busy.value = false
+  if (!r.ok) { flash(errOf(r.data, '调整失败')); return }
+  flash(`截止日已设为 ${due}：改 ${r.data.updated} 条`)
+  phaseDue.value[ph.phase_id] = ''
+  await load(true)
+}
+
 const PRIORITY_TEXT = { 0: '普通', 1: '重要', 2: '紧急' }
 const RUN_TEXT = { succeeded: '全部成功', partial: '部分成功', failed: '执行失败' }
 
@@ -281,6 +315,12 @@ const dismiss = async (alertId) => {
             <em class="g-tag" :class="{ 'p-important': ph.status === 'active', 'p-normal': ph.status !== 'active' }">{{ STATUS_TEXT[ph.status] }}</em>
             <span class="hint">{{ ph.start_date || '—' }} ~ {{ ph.end_date || '—' }}</span>
             <span class="phase-rate">{{ ph.done }}/{{ ph.total }} · {{ ph.rate }}%</span>
+            <span class="phase-ops">
+              <button type="button" data-plain class="ph-op" title="本阶段未完成任务截止日 +1 天" :disabled="busy" @click="shiftPhase(ph, 1)">+1天</button>
+              <button type="button" data-plain class="ph-op" title="本阶段未完成任务截止日 -1 天" :disabled="busy" @click="shiftPhase(ph, -1)">-1天</button>
+              <input type="date" class="ph-due" v-model="phaseDue[ph.phase_id]" title="选择统一截止日">
+              <button type="button" data-plain class="ph-op" title="本阶段未完成任务截止日统一设为所选日期" :disabled="busy" @click="setPhaseDue(ph)">设为</button>
+            </span>
           </header>
           <div class="bar sm"><i :style="{ width: (ph.rate || 0) + '%' }"></i></div>
           <p v-if="ph.objective" class="phase-line">目标：{{ ph.objective }}</p>
@@ -288,7 +328,8 @@ const dismiss = async (alertId) => {
 
           <ul class="task-list">
             <li v-for="t in ph.tasks" :key="t.id" :class="{ done: t.done }">
-              <span class="tick-dot" :class="{ on: t.done }"></span>
+              <button type="button" data-plain class="tick-dot" :class="{ on: t.done }"
+                      :title="t.done ? '取消勾选' : '勾选完成'" :disabled="busy" @click.stop="toggleTask(t)"></button>
               <span class="task-title">{{ t.title }}</span>
               <em v-if="t.due" class="g-tag" :class="{ 'p-urgent': t.overdue }">{{ t.overdue ? '逾期 ' : '' }}{{ t.due }}</em>
               <em class="g-tag" :class="'p-' + (t.priority === 2 ? 'urgent' : t.priority === 1 ? 'important' : 'normal')">
@@ -396,7 +437,12 @@ const dismiss = async (alertId) => {
 }
 .task-know:hover { border-color: var(--accent, #6a8ce0); }
 .task-list li.done .task-title { color: var(--ink-2, #8a9099); text-decoration: line-through; }
-.tick-dot { width: 12px; height: 12px; border-radius: 4px; border: 1.5px solid #cfd3dc; flex: none; }
+.tick-dot { width: 12px; height: 12px; border-radius: 4px; border: 1.5px solid #cfd3dc; flex: none; padding: 0; background: transparent; cursor: pointer; }
+.phase-ops { display: flex; align-items: center; gap: 4px; }
+.ph-op { padding: 2px 7px; border-radius: 7px; border: 1px solid #dfe2ea; background: #fff; font-size: 11.5px; color: var(--ink-2, #55555a); cursor: pointer; }
+.ph-op:hover { border-color: var(--accent, #6a8ce0); color: var(--accent, #6a8ce0); }
+.ph-op:disabled { opacity: .5; cursor: default; }
+.ph-due { height: 24px; border: 1px solid #dfe2ea; border-radius: 7px; background: #fff; font-size: 11.5px; padding: 0 4px; color: var(--ink-2, #55555a); }
 .tick-dot.on { background: var(--accent, #6a8ce0); border-color: var(--accent, #6a8ce0); }
 .suggest { border-top: 1px dashed #e8eaf0; padding-top: 12px; }
 .suggest h4 { margin: 0 0 8px; font-size: 13px; }
